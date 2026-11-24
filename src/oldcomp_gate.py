@@ -11,8 +11,10 @@ Checks run (plan 4.6, as far as saved data exists):
                scan duration within DURATION_TOL_S of source.json
   3 scan       summary scanner_version is the current one, chunks 0..n-1 all present with that
                version, frames contiguous, coverage reaches the duration
-  6 extraction every QUAD/PENTA/HEXA event has a staged clip in the manifest, the file exists, its
-               sha256 matches, and its clock is "description" (a stand-in clock is never SAFE)
+  6 extraction every QUAD/PENTA/HEXA event is covered by a manifest clip whose [start_s, end_s] window
+               contains the event ts and whose tier is at least the event tier (a chain clip covers
+               its build-up). Covering clips' files exist, sha256 matches, and clock is "description"
+               (a stand-in clock is never SAFE). Manifests without windows fail with a re-extract reason.
 Not checked yet (no saved data): head/tail hash and mtime of the source, segmentation count, description
 timestamp validation, manual review. SAFE therefore means "the checks above pass", not the whole plan.
 """
@@ -116,24 +118,35 @@ def _check_extraction(staging, stem, summary, reasons):
     if not mp.exists():
         reasons.append("no staging manifest")
         return
-    by_ts = {round(float(c["event_ts"]), 3): c for c in _json(mp).get("clips", [])}
+    clips = _json(mp).get("clips", [])
+    windowed = [c for c in clips if c.get("start_s") is not None and c.get("end_s") is not None]
+    if len(windowed) < len(clips):
+        reasons.append("manifest has no clip windows (old manifest): re-extract to record start_s and end_s")
     standin = False
     for e in events:
-        ts = round(float(e["ts"]), 3)
+        ts = float(e["ts"])
         tier = str(e["tier"]).upper()
-        c = by_ts.get(ts)
-        if c is None or c.get("tier") != tier:
-            reasons.append(f"event {ts}s {tier} not extracted")
+        cover = [c for c in windowed if float(c["start_s"]) <= ts <= float(c["end_s"])
+                 and _rank(c.get("tier")) >= _rank(tier)]
+        if not cover:
+            reasons.append(f"event {round(ts, 3)}s {tier} not extracted")
             continue
-        f = Path(staging) / c["staged_name"]
-        if not f.exists():
-            reasons.append(f"staged file missing: {c['staged_name']}")
-        elif oldcomp_extract.sha256_file(f) != c["sha256"]:
-            reasons.append(f"sha256 mismatch: {c['staged_name']}")
-        if c.get("clock") != "description":
-            standin = True
+        for c in cover:
+            f = Path(staging) / c["staged_name"]
+            if not f.exists():
+                reasons.append(f"staged file missing: {c['staged_name']}")
+            elif oldcomp_extract.sha256_file(f) != c["sha256"]:
+                reasons.append(f"sha256 mismatch: {c['staged_name']}")
+            if c.get("clock") != "description":
+                standin = True
     if standin:
         reasons.append("standin clock")
+
+
+def _rank(tier) -> int:
+    """Position of an extraction tier in EXTRACT_TIERS; -1 for anything else (never covers)."""
+    t = str(tier).upper()
+    return oldcomp_extract.EXTRACT_TIERS.index(t) if t in oldcomp_extract.EXTRACT_TIERS else -1
 
 
 def gate_stem(video, meta, staging, version, src) -> dict:

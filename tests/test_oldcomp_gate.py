@@ -165,6 +165,47 @@ def test_gate_subcommand_exits_zero_and_prints_table(tmp_path, capsys):
     assert rc == 0 and "NOT SAFE" in out and out.rstrip().endswith(END_LINE)
 
 
+def _edit_manifest(staging, fn):
+    m = oldcomp_extract.manifest_path(staging, STEM)
+    data = json.loads(m.read_text(encoding="utf-8"))
+    fn(data["clips"])
+    m.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_quad_inside_penta_chain_clip_is_covered(tmp_path):
+    # Chain QUAD(10) -> PENTA(12): one clip, tier PENTA, window covers both events.
+    t = _tree(tmp_path, events=[{"tier": "QUAD", "ts": 10.0}, {"tier": "PENTA", "ts": 12.0}])
+    r = _gate(t)
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_event_outside_every_window_is_not_extracted(tmp_path):
+    t = _tree(tmp_path, events=[{"tier": "QUAD", "ts": 50.0}])
+    _edit_manifest(t[2], lambda clips: clips[0].update(start_s=100.0, end_s=110.0))
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE"
+    assert any("50.0s QUAD not extracted" in x for x in r["reasons"])
+
+
+def test_clip_with_lower_tier_than_event_fails(tmp_path):
+    t = _tree(tmp_path, events=[{"tier": "PENTA", "ts": 50.0}])
+    _edit_manifest(t[2], lambda clips: clips[0].update(tier="QUAD"))
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE"
+    assert any("50.0s PENTA not extracted" in x for x in r["reasons"])
+
+
+def test_old_manifest_without_windows_fails_clearly(tmp_path):
+    t = _tree(tmp_path, events=[{"tier": "QUAD", "ts": 50.0}])
+    def strip_windows(clips):
+        for c in clips:
+            del c["start_s"], c["end_s"]
+    _edit_manifest(t[2], strip_windows)
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE"
+    assert any("no clip windows" in x and "re-extract" in x for x in r["reasons"])
+
+
 def test_hash_helper_matches_hashlib(tmp_path):
     p = tmp_path / "f"
     p.write_bytes(b"abc")
