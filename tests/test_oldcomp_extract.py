@@ -164,3 +164,99 @@ def test_match_row_with_null_capture_is_standin(tmp_path):
     match = {"matched": [{"event_ts": 100.0, "tier": "QUAD", "capture_dt": None}]}
     out = oldcomp_extract.plan_for_stem(meta, STEM, "THOR", matches=match)
     assert out["plan"][0]["clock"] == "standin"
+
+
+# ---- staged cutting -------------------------------------------------------------------------
+
+import hashlib  # noqa: E402
+import re  # noqa: E402
+
+
+def _fake_run(calls):
+    """Fake ffmpeg: records the command and writes the last argument as a small file."""
+    def run(cmd):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"clip:" + cmd[cmd.index("-ss") + 1].encode())
+        return 0
+    return run
+
+
+def _rows(clock="description"):
+    return [{"tier": "QUAD", "start_s": 96.0, "end_s": 103.0, "event_ts": 100.0,
+             "clip_name": "THOR_2025-05-18_09-29-56_QUAD.mp4",
+             "clock": clock, "ffmpeg_args": ["-ss", "96.000", "-t", "7.000"]}]
+
+
+def test_plan_rows_carry_event_ts():
+    plan = oldcomp_extract.plan_extraction([{"tier": "QUAD", "ts": 100.0}], STEM, _capture, "THOR")
+    assert plan[0]["event_ts"] == 100.0
+
+
+def test_staging_inside_a_forbidden_root_is_refused(tmp_path):
+    root, meta, arch = tmp_path / "OldCompilations", tmp_path / "OldCompilationsMeta", tmp_path / "ClipArchive"
+    for p in (root, meta, arch):
+        p.mkdir()
+    for bad in (root, root / "x", meta / "scan", arch / "THOR"):
+        with pytest.raises(Exception):
+            oldcomp_extract.assert_staging_allowed(bad, [root, meta, arch])
+    oldcomp_extract.assert_staging_allowed(tmp_path / "staging", [root, meta, arch])
+
+
+def test_standin_rows_get_prefix_and_description_rows_do_not():
+    assert oldcomp_extract.staged_name(_rows("standin")[0]) == "STANDIN_THOR_2025-05-18_09-29-56_QUAD.mp4"
+    assert oldcomp_extract.staged_name(_rows("description")[0]) == "THOR_2025-05-18_09-29-56_QUAD.mp4"
+
+
+def test_cut_command_reencodes_with_seek_before_input(tmp_path):
+    cmd = oldcomp_extract.cut_command("ffmpeg", "in.mp4", _rows()[0], tmp_path / "o.mp4")
+    assert cmd.index("-ss") < cmd.index("-i")
+    assert cmd[cmd.index("-c:v") + 1] == "libx264" and "copy" not in cmd
+    assert cmd[-1] == str(tmp_path / "o.mp4")
+
+
+def test_extract_stem_writes_clip_and_manifest_with_matching_sha(tmp_path):
+    calls = []
+    out = tmp_path / "staging"
+    man = oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows("standin"), out, "ffmpeg", [], run=_fake_run(calls))
+    clip = out / "STANDIN_THOR_2025-05-18_09-29-56_QUAD.mp4"
+    assert clip.exists()
+    e = man["clips"][0]
+    assert e["sha256"] == hashlib.sha256(clip.read_bytes()).hexdigest()
+    assert (e["source_stem"], e["clock"], e["tier"], e["event_ts"]) == (STEM, "standin", "QUAD", 100.0)
+    assert (e["start_s"], e["end_s"]) == (96.0, 103.0)
+    saved = json.loads(oldcomp_extract.manifest_path(out, STEM).read_text(encoding="utf-8"))
+    assert saved["clips"] == man["clips"]
+
+
+def test_extract_stem_refuses_forbidden_out_before_running(tmp_path):
+    root = tmp_path / "OldCompilations"
+    root.mkdir()
+    calls = []
+    with pytest.raises(Exception):
+        oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows(), root / "s", "ffmpeg", [root], run=_fake_run(calls))
+    assert calls == []
+
+
+def test_extract_stem_rerun_reuses_matching_clip_and_refuses_unknown_file(tmp_path):
+    out = tmp_path / "staging"
+    calls = []
+    oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows(), out, "ffmpeg", [], run=_fake_run(calls))
+    oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows(), out, "ffmpeg", [], run=_fake_run(calls))
+    assert len(calls) == 1
+    (out / "THOR_2025-05-18_09-29-56_QUAD.mp4").write_bytes(b"tampered")
+    with pytest.raises(FileExistsError):
+        oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows(), out, "ffmpeg", [], run=_fake_run(calls))
+
+
+def test_extract_stem_ffmpeg_failure_raises_and_manifest_omits_clip(tmp_path):
+    with pytest.raises(RuntimeError):
+        oldcomp_extract.extract_stem("in.mp4", STEM, "THOR", _rows(), tmp_path / "s", "ffmpeg", [], run=lambda c: 1)
+    assert not oldcomp_extract.manifest_path(tmp_path / "s", STEM).exists()
+
+
+def test_extract_and_gate_modules_never_delete_or_move():
+    forbidden = re.compile(r"os\.remove|os\.unlink|shutil\.move|shutil\.rmtree|os\.rename|os\.replace"
+                           r"|\.unlink\(|\.rename\(|\.replace\(|\.rmdir\(|\.touch\(")
+    for name in ("oldcomp_extract.py", "oldcomp_gate.py"):
+        text = (REPO / "src" / name).read_text(encoding="utf-8")
+        assert not forbidden.search(text), name

@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import ko_detect  # noqa: E402
 import json  # noqa: E402
+import config  # noqa: E402
 import oldcomp_extract  # noqa: E402
+import oldcomp_gate  # noqa: E402
 import oldcomp_guard  # noqa: E402
 import oldcomp_match  # noqa: E402
 import oldcomp_scan  # noqa: E402
@@ -40,7 +42,33 @@ def main(argv=None) -> int:
     mt.add_argument("--meta", default=DEFAULT_META)
     mt.add_argument("--out", required=True, help="folder for <stem>.match.json; must be outside the meta folder")
     mt.add_argument("--only", help="substring of the video stem")
+    ex = sub.add_parser("extract", help="cut planned QUAD+ clips for one stem into a staging folder")
+    ex.add_argument("--stem", required=True)
+    ex.add_argument("--character", required=True)
+    ex.add_argument("--root", default=DEFAULT_ROOT)
+    ex.add_argument("--meta", default=DEFAULT_META)
+    ex.add_argument("--out", required=True, help="staging folder; refused inside OldCompilations, its Meta or the archive")
+    ex.add_argument("--matches", help="match JSON from the match subcommand")
+    ex.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
+    gt = sub.add_parser("gate", help="read-only delete-safety report for every local video; always exits 0")
+    gt.add_argument("--root", default=DEFAULT_ROOT)
+    gt.add_argument("--meta", default=DEFAULT_META)
+    gt.add_argument("--staging", required=True, help="staging folder holding the extract manifests")
     a = ap.parse_args(argv)
+    if a.cmd == "gate":
+        print(oldcomp_gate.format_report(oldcomp_gate.gate_all(a.root, a.meta, a.staging, ko_detect.SCANNER_VERSION)), end="")
+        return 0
+    if a.cmd == "extract":
+        cfg = config.load(Path(__file__).resolve().parent.parent / "config" / "config.json")
+        matches = json.loads(Path(a.matches).read_text(encoding="utf-8")) if a.matches else None
+        planned = oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character, matches=matches)
+        video = Path(a.root) / (a.stem + ".mp4")
+        man = oldcomp_extract.extract_stem(video, a.stem, a.character, planned["plan"], a.out,
+                                           a.ffmpeg or cfg.ffmpeg, [a.root, a.meta, cfg.archive_path])
+        for c in man["clips"]:
+            print(f"{c['staged_name']}  {c['bytes']} bytes  {c['clock']}  {c['sha256'][:12]}")
+        print(f"extracted {len(man['clips'])} clips for {a.stem}")
+        return 0
     if a.cmd == "plan":
         matches = json.loads(Path(a.matches).read_text(encoding="utf-8")) if a.matches else None
         print(json.dumps(oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character, matches=matches),

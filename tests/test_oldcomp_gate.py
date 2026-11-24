@@ -1,0 +1,171 @@
+"""Tests for src/oldcomp_gate.py: the read-only delete-safety report."""
+
+import hashlib
+import importlib.util
+import json
+from datetime import datetime
+from pathlib import Path
+
+import oldcomp_extract
+import oldcomp_gate
+
+REPO = Path(__file__).resolve().parent.parent
+STEM = "2026-01-31_THOR TEST"
+VER = "long-scan-3"
+END_LINE = "Report only. Nothing deleted. Deletion needs David's explicit approval in a later message."
+
+
+def _tree(tmp_path, *, events=None, clock="description", duration=120.0, size=1000):
+    root, meta, staging = tmp_path / "OldCompilations", tmp_path / "OldCompilationsMeta", tmp_path / "staging"
+    root.mkdir(parents=True)
+    staging.mkdir()
+    (root / (STEM + ".mp4")).write_bytes(b"x" * size)
+    (meta / "channel" / "abc").mkdir(parents=True)
+    (meta / "channel" / "abc" / "description.txt").write_text("d", encoding="utf-8")
+    (meta / "channel" / "abc" / "abc.info.json").write_text("{}", encoding="utf-8")
+    (meta / "source.json").write_text(json.dumps({"videos": [
+        {"stem": STEM, "bytes": size, "duration_s": duration, "youtube_id": "abc"}]}), encoding="utf-8")
+    sd = meta / "scan" / STEM
+    sd.mkdir(parents=True)
+    events = events if events is not None else [{"tier": "QUAD", "ts": 50.0}, {"tier": "DOUBLE", "ts": 5.0}]
+    (sd / "summary.json").write_text(json.dumps({"stem": STEM, "scanner_version": VER, "duration": duration,
+                                                 "events": events}), encoding="utf-8")
+    for i in range(int(-(-duration // 60))):
+        (sd / f"chunk_{i:04d}.json").write_text(json.dumps({
+            "scanner_version": VER, "chunk": i, "first_idx": i * 900, "fps": 15, "scores": [0] * 900,
+            "source_bytes": size}), encoding="utf-8")
+    matched = None if clock == "standin" else {round(e["ts"], 3): datetime(2026, 1, 31, 12, 0, 0) for e in events}
+    plan = oldcomp_extract.plan_extraction(events, STEM, lambda s, t: datetime(2026, 1, 31, 0, 0, int(t) % 60),
+                                           "THOR", matched_dt=matched)
+
+    def run(cmd):
+        Path(cmd[-1]).write_bytes(b"clip" + cmd[cmd.index("-ss") + 1].encode())
+        return 0
+    oldcomp_extract.extract_stem(str(root / (STEM + ".mp4")), STEM, "THOR", plan, staging, "ffmpeg", [], run=run)
+    return root, meta, staging
+
+
+def _gate(t):
+    return oldcomp_gate.gate_all(t[0], t[1], t[2], VER)[0]
+
+
+def test_complete_description_clock_video_is_safe(tmp_path):
+    r = _gate(_tree(tmp_path))
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_standin_clock_is_not_safe(tmp_path):
+    r = _gate(_tree(tmp_path, clock="standin"))
+    assert r["verdict"] == "NOT SAFE" and "standin clock" in r["reasons"]
+
+
+def test_manifest_missing_an_event_is_not_extracted(tmp_path):
+    t = _tree(tmp_path)
+    m = oldcomp_extract.manifest_path(t[2], STEM)
+    data = json.loads(m.read_text(encoding="utf-8"))
+    data["clips"] = []
+    m.write_text(json.dumps(data), encoding="utf-8")
+    assert any("not extracted" in x for x in _gate(t)["reasons"])
+
+
+def test_no_manifest_file_is_not_safe(tmp_path):
+    t = _tree(tmp_path)
+    other = tmp_path / "empty"
+    other.mkdir()
+    r = oldcomp_gate.gate_all(t[0], t[1], other, VER)[0]
+    assert r["verdict"] == "NOT SAFE" and any("manifest" in x for x in r["reasons"])
+
+
+def test_sha_mismatch(tmp_path):
+    t = _tree(tmp_path)
+    next(t[2].glob("*.mp4")).write_bytes(b"changed")
+    assert any("sha256 mismatch" in x for x in _gate(t)["reasons"])
+
+
+def test_missing_staged_file(tmp_path):
+    t = _tree(tmp_path)
+    # Point the manifest at a name that is not on disk.
+    m = oldcomp_extract.manifest_path(t[2], STEM)
+    data = json.loads(m.read_text(encoding="utf-8"))
+    data["clips"][0]["staged_name"] = "ghost.mp4"
+    m.write_text(json.dumps(data), encoding="utf-8")
+    assert any("staged file missing" in x for x in _gate(t)["reasons"])
+
+
+def test_source_size_change_is_not_safe(tmp_path):
+    t = _tree(tmp_path)
+    (t[0] / (STEM + ".mp4")).write_bytes(b"y" * 5)
+    assert any("size" in x for x in _gate(t)["reasons"])
+
+
+def test_scan_gap(tmp_path):
+    t = _tree(tmp_path, duration=180.0)
+    chunk = t[1] / "scan" / STEM / "chunk_0001.json"
+    chunk.write_text(chunk.read_text(encoding="utf-8").replace('"first_idx": 900', '"first_idx": 1000'),
+                     encoding="utf-8")
+    assert any("gap" in x for x in _gate(t)["reasons"])
+
+
+def test_scan_missing_last_chunk_is_short_coverage(tmp_path):
+    t = _tree(tmp_path, duration=180.0)
+    (t[1] / "scan" / STEM / "chunk_0002.json").write_text("{}", encoding="utf-8")
+    assert any("scanner_version" in x or "coverage" in x for x in _gate(t)["reasons"])
+
+
+def test_wrong_scanner_version(tmp_path):
+    t = _tree(tmp_path)
+    r = oldcomp_gate.gate_all(t[0], t[1], t[2], "other-version")[0]
+    assert any("scanner_version" in x for x in r["reasons"])
+
+
+def test_missing_description_and_info(tmp_path):
+    t = _tree(tmp_path)
+    d = t[1] / "channel" / "abc"
+    d.joinpath("description.txt").write_bytes(b"")
+    assert _gate(t)["verdict"] == "SAFE"
+    t2 = _tree(tmp_path / "b")
+    (t2[1] / "source.json").write_text(json.dumps({"videos": [
+        {"stem": STEM, "bytes": 1000, "duration_s": 120.0, "youtube_id": None}]}), encoding="utf-8")
+    assert any("youtube" in x for x in _gate(t2)["reasons"])
+
+
+def test_corrupt_summary_is_not_safe_not_a_crash(tmp_path):
+    t = _tree(tmp_path)
+    (t[1] / "scan" / STEM / "summary.json").write_text("not json", encoding="utf-8")
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE" and r["reasons"]
+
+
+def test_every_local_video_gets_a_row_even_without_any_data(tmp_path):
+    root, meta = tmp_path / "OldCompilations", tmp_path / "OldCompilationsMeta"
+    root.mkdir()
+    meta.mkdir()
+    (root / "2026-01-01_A.mp4").write_bytes(b"1")
+    (root / "2026-01-02_B.mp4").write_bytes(b"1")
+    rows = oldcomp_gate.gate_all(root, meta, tmp_path / "none", VER)
+    assert [r["verdict"] for r in rows] == ["NOT SAFE", "NOT SAFE"]
+    assert all(r["reasons"] for r in rows)
+
+
+def test_report_ends_with_report_only_line_and_gate_writes_nothing(tmp_path):
+    t = _tree(tmp_path)
+    before = sorted((str(p), p.stat().st_mtime_ns) for p in tmp_path.rglob("*"))
+    text = oldcomp_gate.format_report(oldcomp_gate.gate_all(t[0], t[1], t[2], VER))
+    assert text.rstrip().endswith(END_LINE)
+    assert sorted((str(p), p.stat().st_mtime_ns) for p in tmp_path.rglob("*")) == before
+
+
+def test_gate_subcommand_exits_zero_and_prints_table(tmp_path, capsys):
+    t = _tree(tmp_path, clock="standin")
+    spec = importlib.util.spec_from_file_location("oldcomp_cli", REPO / "scripts" / "oldcomp.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rc = mod.main(["gate", "--root", str(t[0]), "--meta", str(t[1]), "--staging", str(t[2])])
+    out = capsys.readouterr().out
+    assert rc == 0 and "NOT SAFE" in out and out.rstrip().endswith(END_LINE)
+
+
+def test_hash_helper_matches_hashlib(tmp_path):
+    p = tmp_path / "f"
+    p.write_bytes(b"abc")
+    assert oldcomp_extract.sha256_file(p) == hashlib.sha256(b"abc").hexdigest()

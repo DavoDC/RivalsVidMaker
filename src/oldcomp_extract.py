@@ -1,19 +1,27 @@
 """
-oldcomp_extract.py - PLAN ONLY: which QUAD+ multikill windows an OldCompilations scan would cut.
+oldcomp_extract.py - which QUAD+ multikill windows an OldCompilations scan would cut, and the cut itself.
 
-Reads a saved scan summary (OldCompilationsMeta/scan/<stem>/summary.json) and returns rows for the
-gate to act on later. Nothing here runs ffmpeg or writes a file. Saved events are {"tier", "ts"}
+plan_* functions read a saved scan summary (OldCompilationsMeta/scan/<stem>/summary.json) and are
+read-only. extract_stem cuts the planned clips with ffmpeg into a STAGING folder only (never inside
+OldCompilations, its Meta folder or the archive) and writes a per-video manifest with sha256s for
+the gate. Nothing here deletes, moves or renames any file. Saved events are {"tier", "ts"}
 dicts, so the one stamp "ts" serves as both the event start and the peak stamp: the cut runs
 PRE_S seconds before it and POST_S seconds after it.
 """
 
+import hashlib
 import json
 import re
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
 import clip_names
+import oldcomp_guard
+import winproc
+
+STANDIN_PREFIX = "STANDIN_"
 
 EXTRACT_TIERS = ("QUAD", "PENTA", "HEXA")
 PRE_S = 4.0
@@ -47,7 +55,7 @@ def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime
             start_dt, clock = capture_dt_fn(stem, start_s), "standin"
         clip_name = clip_names.standard_clip_name(character, start_dt, tier)
         rows.append({"tier": tier, "start_s": round(start_s, 3), "end_s": round(end_s, 3),
-                     "clip_name": clip_name, "clock": clock,
+                     "event_ts": round(ts, 3), "clip_name": clip_name, "clock": clock,
                      "ffmpeg_args": ["-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}"]})
     names = [r["clip_name"] for r in rows]
     dupes = sorted({n for n in names if names.count(n) > 1})
@@ -103,3 +111,81 @@ def plan_for_stem(meta, stem, character, matches=None) -> dict:
     plan = plan_extraction(events, stem, stem_capture_dt(stem), character, matched_dt=matched_capture_dt(matches))
     return {"stem": stem, "character": character, "plan": plan,
             "manifest_only": manifest_only_events(events)}
+
+
+def assert_staging_allowed(out, forbidden_roots) -> None:
+    """Raise OldCompViolation if out is, or is inside, any forbidden root (source, meta, archive)."""
+    for root in forbidden_roots:
+        oldcomp_guard.assert_outside_oldcomp(out, root)
+
+
+def staged_name(row) -> str:
+    """File name in staging: stand-in clock rows carry STANDIN_ so they never look like archive names."""
+    return (STANDIN_PREFIX if row["clock"] == "standin" else "") + row["clip_name"]
+
+
+def cut_command(ffmpeg, video, row, out_path) -> list[str]:
+    """
+    ffmpeg argv for one clip: input seek, then a re-encode so the cut is frame accurate.
+
+    shortcut: the live pipeline only stream-copies (encoder.py), so there are no encoder settings to
+    mirror; libx264 crf 18 + aac is a high-quality stand-in, revisit if archive clips must match a
+    specific encoder.
+    """
+    return [str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error", *row["ffmpeg_args"], "-i", str(video),
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)]
+
+
+def sha256_file(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def manifest_path(out, stem) -> Path:
+    return Path(out) / f"{stem}.manifest.json"
+
+
+def _run_ffmpeg(cmd) -> int:
+    return subprocess.run(cmd, capture_output=True, creationflags=winproc.NO_WINDOW).returncode
+
+
+def extract_stem(video, stem, character, plan, out, ffmpeg, forbidden_roots, run=_run_ffmpeg) -> dict:
+    """
+    Cut every plan row into out (a staging folder) and write <stem>.manifest.json there. Returns it.
+
+    Refuses an out inside a forbidden root before any work. An existing staged file is reused only
+    when the previous manifest recorded the same sha256; any other existing file raises
+    FileExistsError (never overwritten). A failed cut raises RuntimeError and the manifest is not
+    written for it, so the gate sees the clip as not extracted.
+    """
+    assert_staging_allowed(out, forbidden_roots)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    mpath = manifest_path(out, stem)
+    prior = {}
+    if mpath.exists():
+        prior = {c["staged_name"]: c["sha256"] for c in json.loads(mpath.read_text(encoding="utf-8")).get("clips", [])}
+    clips = []
+    manifest = {"stem": stem, "character": character, "clips": clips}
+    try:
+        for row in plan:
+            name = staged_name(row)
+            dest = out / name
+            if dest.exists():
+                if prior.get(name) != sha256_file(dest):
+                    raise FileExistsError(f"staged file exists and is not in the manifest: {dest}")
+            else:
+                if run(cut_command(ffmpeg, video, row, dest)) != 0 or not dest.exists() or dest.stat().st_size == 0:
+                    raise RuntimeError(f"ffmpeg cut failed for {name} (partial file may remain in staging)")
+            clips.append({"clip_name": row["clip_name"], "staged_name": name, "sha256": sha256_file(dest),
+                          "bytes": dest.stat().st_size, "source_stem": stem, "start_s": row["start_s"],
+                          "end_s": row["end_s"], "event_ts": row["event_ts"], "clock": row["clock"],
+                          "tier": row["tier"]})
+    finally:
+        if clips or not plan:  # a partial manifest keeps finished clips resumable; the gate sees the rest missing
+            mpath.write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+    return manifest
