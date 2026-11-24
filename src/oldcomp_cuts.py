@@ -281,3 +281,30 @@ def cached_record(out_dir, stem, video):
     except (OSError, ValueError):
         pass
     return None
+
+
+def parse_black_runs(stderr: str) -> list:
+    """(start, end) of every blackdetect run in ffmpeg stderr, rounded to 3 dp."""
+    return [(round(float(a), 3), round(float(b), 3))
+            for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", stderr)]
+
+
+def detect_black_gaps(video, ffmpeg, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
+    """
+    End-card style detection for compilations whose clips end in a plain black fade (Squirrel Girl:
+    no picture to match). Returns the cards_as_cuts input shape: status, duration_s, card_runs.
+    shortcut: any 0.3 s black gap counts as a clip end, upgrade to a per-video count check if a
+    compilation holds black frames inside a clip (the pairing already refuses count mismatches).
+    """
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(video), "-vf", "blackdetect=d=0.3:pix_th=0.1",
+           "-an", "-f", "null", "-"]
+    flags = (winproc.NO_WINDOW | _IDLE_PRIORITY_CLASS) if os.name == "nt" else 0
+    try:
+        p = subprocess.run(cmd, capture_output=True, creationflags=flags, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout", "duration_s": None, "card_runs": []}
+    stderr = p.stderr.decode("utf-8", errors="replace")
+    if p.returncode != 0:
+        return {"status": "ffmpeg_failed", "duration_s": None, "card_runs": [], "error": stderr[-500:]}
+    return {"status": "ok", "duration_s": parse_ffmpeg_output(stderr)["duration_s"],
+            "card_runs": parse_black_runs(stderr)}

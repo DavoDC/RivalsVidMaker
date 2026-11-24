@@ -304,3 +304,13 @@ def test_cached_record_ignores_failed_changed_or_corrupt_records(tmp_path):
     assert oldcomp_cuts.cached_record(tmp_path, "v", video) is None
     oldcomp_cuts.cuts_path(tmp_path, "v").write_text("{broken", encoding="utf-8")
     assert oldcomp_cuts.cached_record(tmp_path, "v", video) is None
+
+
+def test_parse_black_runs_reads_blackdetect_lines():
+    err = ("[blackdetect @ 0x1] black_start:28.9667 black_end:29.5 black_duration:0.53\n"
+           "[blackdetect @ 0x1] black_start:50.3667 black_end:50.8667 black_duration:0.5\n")
+    assert oldcomp_cuts.parse_black_runs(err) == [(28.967, 29.5), (50.367, 50.867)]
+
+
+def test_parse_black_runs_empty_when_no_black():
+    assert oldcomp_cuts.parse_black_runs("frame=1 fps=2") == []

@@ -52,7 +52,8 @@ def main(argv=None) -> int:
     cu.add_argument("--timeout", type=int, default=oldcomp_cuts.DEFAULT_TIMEOUT_S, help="seconds per video")
     cu.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
     cu.add_argument("--force", action="store_true", help="rescan even when a finished record is saved")
-    cu.add_argument("--card-ref", required=True, help="reference Thor hammer end card crop (image, 400x400 crop of the card)")
+    cu.add_argument("--card-ref", help="reference end card crop (image); omit with --black for plain black fades")
+    cu.add_argument("--black", action="store_true", help="clips end in a plain black fade (Squirrel Girl): segment by black gaps")
     ex = sub.add_parser("extract", help="cut planned QUAD+ clips for one stem into a staging folder")
     ex.add_argument("--stem", required=True)
     ex.add_argument("--character", required=True)
@@ -93,10 +94,13 @@ def main(argv=None) -> int:
         stems = [s for s in oldcomp_match.local_stems(a.root) if not a.only or a.only in s]
         print(f"{'stem':60} {'cuts':>4} {'clips':>5} {'paired':>6} status")
         import cv2
-        ref = cv2.imread(a.card_ref, cv2.IMREAD_GRAYSCALE)
-        if ref is None:
-            raise SystemExit(f"cannot read --card-ref {a.card_ref}")
-        detector = lambda v, f, timeout_s: oldcomp_cuts.cards_as_cuts(oldcomp_cuts.detect_end_cards(v, f, ref, timeout_s=timeout_s))
+        if a.black:
+            detector = lambda v, f, timeout_s: oldcomp_cuts.cards_as_cuts(oldcomp_cuts.detect_black_gaps(v, f, timeout_s=timeout_s))
+        else:
+            ref = cv2.imread(a.card_ref, cv2.IMREAD_GRAYSCALE) if a.card_ref else None
+            if ref is None:
+                raise SystemExit("need a readable --card-ref, or --black")
+            detector = lambda v, f, timeout_s: oldcomp_cuts.cards_as_cuts(oldcomp_cuts.detect_end_cards(v, f, ref, timeout_s=timeout_s))
         for stem in stems:
             yid = oldcomp_match.match_youtube_id(stem, index)["youtube_id"]
             video = Path(a.root) / (stem + ".mp4")
