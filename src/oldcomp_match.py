@@ -3,12 +3,17 @@ oldcomp_match.py - READ-ONLY match of OldCompilations local stems to YouTube des
 
 For each local video stem: find its YouTube id by title (channel_index.json), read that video's
 description.txt, parse it with desc_parser, and pair each QUAD/PENTA/HEXA scan event with a
-description timestamp line within TIMESTAMP_TOL_S seconds.
+description timestamp line.
 
-Capture datetimes are NOT filled in here. A description timestamp line gives a position in the
-compilation and a clip-list line gives a capture time, and nothing in the description pairs the two.
-Matched rows therefore carry capture_dt None until the gate decides a pairing rule. Only the
-match JSON is written, and only outside OldCompilationsMeta and OldCompilations. Inputs are read only.
+Two passes. First, pairs within TIMESTAMP_TOL_S seconds. Then, for events and stamps still unpaired,
+a linear clock offset (event_ts = a * desc_ts + b) is least-squares fitted over unambiguous anchors
+and the leftovers are paired within TIMESTAMP_TOL_S of that fit. Fit rows say method "fit" and the
+stem reports the fit residuals.
+
+Capture datetimes come from the clip list. When the description has exactly as many clip entries as
+timestamp lines, the Nth clip entry is taken as the capture of the Nth timestamp line. When the counts
+differ, no row gets a capture datetime and pairing status says so. Nothing is guessed. Only the match
+JSON is written, and only outside OldCompilationsMeta and OldCompilations. Inputs are read only.
 """
 
 import json
@@ -21,6 +26,9 @@ import desc_parser
 
 QUAD_PLUS = ("QUAD", "PENTA", "HEXA")
 TIMESTAMP_TOL_S = 3.0
+FIT_WINDOW_S = 30.0
+FIT_MIN_ANCHORS = 3
+FIT_ROUNDS = 5
 TITLE_MIN_RATIO = 0.85
 AMBIGUITY_MARGIN = 0.01
 _DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}_")
@@ -80,39 +88,135 @@ def tier_from_label(label: str):
     return min(hits)[1] if hits else None
 
 
+def _least_squares(points):
+    """(a, b) of y = a*x + b over (x, y) points, or None when x has no spread."""
+    n = len(points)
+    if n < 2:
+        return None
+    sx = sum(x for x, _ in points)
+    sy = sum(y for _, y in points)
+    sxx = sum(x * x for x, _ in points)
+    sxy = sum(x * y for x, y in points)
+    den = n * sxx - sx * sx
+    if abs(den) < 1e-9:
+        return None
+    a = (n * sxy - sx * sy) / den
+    return a, (sy - a * sx) / n
+
+
+def _unique_anchors(ev_ts, st_ts, window):
+    """Index pairs (i, j) within window where event i and stamp j have each other as their only neighbour."""
+    near_e = {i: [j for j, s in enumerate(st_ts) if abs(s - e) <= window] for i, e in enumerate(ev_ts)}
+    near_s = {j: [i for i, e in enumerate(ev_ts) if abs(s - e) <= window] for j, s in enumerate(st_ts)}
+    return [(i, js[0]) for i, js in near_e.items() if len(js) == 1 and near_s[js[0]] == [i]]
+
+
+def _greedy_within(ev_ts, st_ts, left_e, left_t, fit, tol):
+    """One-to-one nearest pairs (i, j, residual) of left events and stamps within tol of the fitted line."""
+    a, b = fit
+    cands = sorted((abs(ev_ts[i] - (a * st_ts[j] + b)), i, j) for i in left_e for j in left_t
+                   if abs(ev_ts[i] - (a * st_ts[j] + b)) <= tol)
+    used_e, used_t, out = set(), set(), []
+    for _, i, j in cands:
+        if i in used_e or j in used_t:
+            continue
+        used_e.add(i)
+        used_t.add(j)
+        out.append((i, j, ev_ts[i] - (a * st_ts[j] + b)))
+    return out
+
+
+def _fit_leftovers(ev_ts, st_ts, left_e, left_t, tol):
+    """Fit event_ts = a * desc_ts + b over unambiguous anchors among leftovers, then pair within tol."""
+    anchors = [(left_e[i], left_t[j]) for i, j in
+               _unique_anchors([ev_ts[i] for i in left_e], [st_ts[j] for j in left_t], FIT_WINDOW_S)]
+    fit = _least_squares([(st_ts[j], ev_ts[i]) for i, j in anchors]) if len(anchors) >= FIT_MIN_ANCHORS else None
+    if fit is None:
+        return None, [], len(anchors)
+    for _ in range(FIT_ROUNDS):
+        pairs = _greedy_within(ev_ts, st_ts, left_e, left_t, fit, tol)
+        refit = _least_squares([(st_ts[j], ev_ts[i]) for i, j, _ in pairs]) if len(pairs) >= FIT_MIN_ANCHORS else None
+        if refit is None or refit == fit:
+            break
+        fit = refit
+    return fit, _greedy_within(ev_ts, st_ts, left_e, left_t, fit, tol), len(anchors)
+
+
+def _match_row(e, t, label, delta, method, desc_index):
+    return {"event_ts": round(float(e["ts"]), 3), "tier": str(e["tier"]).upper(),
+            "desc_timestamp_s": t["timestamp_s"], "desc_label": label,
+            "label_tier": tier_from_label(label), "desc_index": desc_index,
+            "delta_s": round(delta, 3), "method": method, "capture_dt": None, "clip_name": None}
+
+
 def match_stem_events(events, parsed, tol: float = TIMESTAMP_TOL_S) -> dict:
     """
-    Pair QUAD/PENTA/HEXA events with description timestamp lines within tol seconds.
+    Pair QUAD/PENTA/HEXA events with description timestamp lines (see module docstring for the two passes).
 
-    Closest pairs are taken first and each side is used once. Returns matched rows (capture_dt and
-    clip_name None, see module docstring), unmatched_events as {tier, ts}, and the unmatched
-    timestamp entries exactly as desc_parser returned them.
+    Each matched row carries desc_index, the position of its timestamp line in parsed timestamps,
+    and method "fixed" or "fit". capture_dt and clip_name are set later by pair_clips. Returns
+    matched rows, unmatched_events as {tier, ts}, the unmatched timestamp entries exactly as
+    desc_parser returned them, and fit (None, or {a, b, anchors, matched, residual_max_s}).
     """
-    cands = sorted((e for e in events if str(e["tier"]).upper() in QUAD_PLUS),
-                   key=lambda e: float(e["ts"]))
+    cands = sorted((e for e in events if str(e["tier"]).upper() in QUAD_PLUS), key=lambda e: float(e["ts"]))
     stamps = [t for t in parsed.get("timestamps", []) if t.get("timestamp_s") is not None]
-    pairs = sorted(((abs(float(t["timestamp_s"]) - float(e["ts"])), i, j)
-                    for i, e in enumerate(cands) for j, t in enumerate(stamps)
-                    if abs(float(t["timestamp_s"]) - float(e["ts"])) <= tol),
-                   key=lambda p: (p[0], p[1], p[2]))
+    ev_ts = [float(e["ts"]) for e in cands]
+    st_ts = [float(t["timestamp_s"]) for t in stamps]
+    pairs = sorted(((abs(st_ts[j] - ev_ts[i]), i, j) for i in range(len(cands)) for j in range(len(stamps))
+                    if abs(st_ts[j] - ev_ts[i]) <= tol), key=lambda p: (p[0], p[1], p[2]))
     used_e, used_t, matched = set(), set(), []
     for _, i, j in pairs:
         if i in used_e or j in used_t:
             continue
         used_e.add(i)
         used_t.add(j)
-        e, t = cands[i], stamps[j]
-        label = t.get("label", "")
-        matched.append({"event_ts": round(float(e["ts"]), 3), "tier": str(e["tier"]).upper(),
-                        "desc_timestamp_s": t["timestamp_s"], "desc_label": label,
-                        "label_tier": tier_from_label(label),
-                        "delta_s": round(float(t["timestamp_s"]) - float(e["ts"]), 3),
-                        "capture_dt": None, "clip_name": None})
+        matched.append(_match_row(cands[i], stamps[j], stamps[j].get("label", ""),
+                                  st_ts[j] - ev_ts[i], "fixed", j))
+    fit, fit_pairs, n_anchors = _fit_leftovers(ev_ts, st_ts, [i for i in range(len(cands)) if i not in used_e],
+                                               [j for j in range(len(stamps)) if j not in used_t], tol)
+    for i, j, resid in fit_pairs:
+        used_e.add(i)
+        used_t.add(j)
+        row = _match_row(cands[i], stamps[j], stamps[j].get("label", ""), st_ts[j] - ev_ts[i], "fit", j)
+        row["fit_residual_s"] = round(resid, 3)
+        matched.append(row)
     matched.sort(key=lambda m: m["event_ts"])
+    fit_info = None
+    if fit is not None:
+        fit_info = {"a": round(fit[0], 6), "b": round(fit[1], 4), "anchors": n_anchors,
+                    "matched": len(fit_pairs),
+                    "residual_max_s": round(max((abs(r) for _, _, r in fit_pairs), default=0.0), 3)}
     return {"matched": matched,
             "unmatched_events": [{"tier": str(e["tier"]).upper(), "ts": float(e["ts"])}
                                  for i, e in enumerate(cands) if i not in used_e],
-            "unmatched_description_entries": [t for j, t in enumerate(stamps) if j not in used_t]}
+            "unmatched_description_entries": [t for j, t in enumerate(stamps) if j not in used_t],
+            "fit": fit_info}
+
+
+def pair_clips(parsed, res) -> dict:
+    """
+    Set capture_dt and clip_name on matched rows from the clip list, when the counts agree.
+
+    The Nth clip entry is the capture of the Nth timestamp line. Returns the pairing status:
+    "paired", "no_clips", "count_mismatch" or "unparsed_clip_name", with the two counts. Rows are
+    left with capture_dt None unless the status is "paired".
+    """
+    clips = parsed.get("clips", [])
+    stamps = [t for t in parsed.get("timestamps", []) if t.get("timestamp_s") is not None]
+    info = {"clips": len(clips), "stamps": len(stamps)}
+    if not clips:
+        status = "no_clips"
+    elif len(clips) != len(stamps):
+        status = "count_mismatch"
+    elif any(c["capture_dt"] is None for c in clips):
+        status = "unparsed_clip_name"
+    else:
+        status = "paired"
+        for m in res["matched"]:
+            clip = clips[m["desc_index"]]
+            m["capture_dt"] = clip["capture_dt"].isoformat()
+            m["clip_name"] = clip["raw_name"]
+    return {"status": status, **info}
 
 
 def _scan_events(meta, stem):
@@ -136,7 +240,7 @@ def match_stem_full(meta, stem, index_rows, source_id) -> dict:
     out = {"stem": stem, "youtube_id": yid, "id_method": yt["method"], "confidence": yt["confidence"],
            "id_source": "title" if yid else None,
            "source_agrees": (source_id == yid) if (yid and source_id) else None,
-           "description_format": None, "clip_entries": 0, "matched": [],
+           "description_format": None, "clip_entries": 0, "matched": [], "pairing": None, "fit": None,
            "unmatched_events": _quad_plus_as_unmatched(events), "unmatched_description_entries": []}
     if not yid:
         out["status"] = "no_youtube_id"
@@ -150,8 +254,10 @@ def match_stem_full(meta, stem, index_rows, source_id) -> dict:
         return out
     parsed = desc_parser.parse_description(desc.read_text(encoding="utf-8-sig"))
     res = match_stem_events(events, parsed)
+    pairing = pair_clips(parsed, res)
     out.update(status="ok", description_format=parsed["format"], clip_entries=len(parsed["clips"]),
-               matched=res["matched"], unmatched_events=res["unmatched_events"],
+               matched=res["matched"], pairing=pairing, fit=res["fit"],
+               unmatched_events=res["unmatched_events"],
                unmatched_description_entries=res["unmatched_description_entries"])
     return out
 

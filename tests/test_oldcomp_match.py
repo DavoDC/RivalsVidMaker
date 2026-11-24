@@ -241,3 +241,77 @@ def test_plan_subcommand_accepts_matches_file(tmp_path, capsys):
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["plan"][0]["clock"] == "description"
+
+
+# --- capture_dt pairing (Nth clip entry with Nth timestamp line, only when counts agree) ---
+
+CLIPS_3 = ("THOR_2025-05-18_09-30-00.mp4", "THOR_2025-05-18_10-00-00.mp4", "THOR_2025-05-18_11-00-00.mp4")
+
+
+def _desc_with(stamps_lines, clip_names):
+    return ("TIMESTAMPS:\n" + "\n".join(stamps_lines) + "\nVIDEOS:\n" + "\n".join(clip_names) + "\n")
+
+
+def test_equal_counts_pair_nth_clip_with_nth_timestamp(tmp_path):
+    meta = tmp_path / "meta"
+    desc = _desc_with(["0:30 - Quadra!", "1:00 - Penta!!!", "2:00 - Quadra!"], CLIPS_3)
+    events = _events(("QUAD", 30.5), ("PENTA", 60.0), ("QUAD", 120.2))
+    _write_meta(meta, "iViRKtsnKu0", desc, STEM, events)
+    out = oldcomp_match.match_stem_full(meta, STEM, INDEX, source_id=None)
+    assert out["pairing"] == {"status": "paired", "clips": 3, "stamps": 3}
+    by_ts = {m["event_ts"]: m for m in out["matched"]}
+    assert by_ts[30.5]["capture_dt"] == "2025-05-18T09:30:00"
+    assert by_ts[30.5]["clip_name"] == CLIPS_3[0]
+    assert by_ts[60.0]["capture_dt"] == "2025-05-18T10:00:00"
+    assert by_ts[120.2]["capture_dt"] == "2025-05-18T11:00:00"
+
+
+def test_count_mismatch_leaves_capture_dt_none_and_reports_counts(tmp_path):
+    meta = tmp_path / "meta"
+    desc = _desc_with(["0:30 - Quadra!", "1:00 - Penta!!!"], CLIPS_3)
+    _write_meta(meta, "iViRKtsnKu0", desc, STEM, _events(("QUAD", 30.5)))
+    out = oldcomp_match.match_stem_full(meta, STEM, INDEX, source_id=None)
+    assert out["pairing"] == {"status": "count_mismatch", "clips": 3, "stamps": 2}
+    assert len(out["matched"]) == 1
+    assert out["matched"][0]["capture_dt"] is None
+    assert out["matched"][0]["clip_name"] is None
+
+
+def test_paired_rows_get_description_clock_in_plan(tmp_path):
+    from oldcomp_extract import plan_for_stem
+    meta = tmp_path / "meta"
+    desc = _desc_with(["0:30 - Quadra!", "1:00 - Penta!!!", "2:00 - Quadra!"], CLIPS_3)
+    _write_meta(meta, "iViRKtsnKu0", desc, STEM, _events(("QUAD", 30.5), ("PENTA", 60.0), ("QUAD", 500.0)))
+    row = oldcomp_match.match_stem_full(meta, STEM, INDEX, source_id=None)
+    plan = plan_for_stem(meta, STEM, "THOR", matches=row)["plan"]
+    clocks = {p["start_s"]: p["clock"] for p in plan}
+    assert clocks[26.5] == "description"
+    assert clocks[56.0] == "description"
+    assert clocks[496.0] == "standin"
+
+
+def _drift_events(stamps, drift):
+    return [{"tier": "QUAD", "ts": s + drift(k)} for k, s in enumerate(stamps)]
+
+
+def test_linear_drift_is_fitted_and_matched_within_3s_of_the_fit():
+    stamps = [50.0 + 100.0 * k for k in range(10)]
+    noise = [0.4, -0.3, 0.2, -0.1, 0.3, -0.4, 0.1, 0.0, -0.2, 0.25]
+    events = [{"tier": "QUAD", "ts": s + 7.0 + 1.6 * k + noise[k]} for k, s in enumerate(stamps)]
+    parsed = _parsed([_ts(s, "Quadra!") for s in stamps])
+    r = oldcomp_match.match_stem_events(events, parsed)
+    assert len(r["matched"]) == 10
+    assert all(m["method"] == "fit" for m in r["matched"])
+    assert abs(r["fit"]["a"] - 1.016) < 0.002
+    assert abs(r["fit"]["b"] - 6.2) < 0.5
+    assert r["fit"]["residual_max_s"] <= 0.5
+    assert r["unmatched_events"] == [] and r["unmatched_description_entries"] == []
+
+
+def test_drift_fit_needs_three_unambiguous_anchors():
+    events = _events(("QUAD", 107.0), ("QUAD", 400.0))
+    parsed = _parsed([_ts(100, "Quadra!"), _ts(380, "Quadra!")])
+    r = oldcomp_match.match_stem_events(events, parsed)
+    assert r["fit"] is None
+    assert r["matched"] == []
+    assert len(r["unmatched_events"]) == 2
