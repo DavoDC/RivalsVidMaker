@@ -163,3 +163,7 @@ Clips verified correct by watching the actual video after running `ko_detect.py`
 | `example_c.png` | Thor | KO | Circular arena map (different frame) |
 | `example_d.png` | Thor | DOUBLE! | Stone castle / Japanese map |
 | `example_e.png` | Thor | QUAD! | JIKAWA MALL |
+
+<!-- md-block: oldcomp-shape -->
+**Old compilation shape (David, 2026-11-24):** every clip inside an old compilation video ends with a black Thor-hammer end card, the reliable segmentation landmark (detect it by template match plus blackdetect, not generic scene changes). The description clip list follows clip order, so pair the Nth segment with the Nth entry only when counts are equal. Clips are archived as whole chains, never just the peak.
+<!-- /md-block: oldcomp-shape -->
