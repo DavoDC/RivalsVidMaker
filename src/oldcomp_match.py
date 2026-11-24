@@ -23,6 +23,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import desc_parser
+import oldcomp_cuts
 
 QUAD_PLUS = ("QUAD", "PENTA", "HEXA")
 TIMESTAMP_TOL_S = 3.0
@@ -232,8 +233,39 @@ def _quad_plus_as_unmatched(events):
             for e in sorted(events or [], key=lambda e: float(e["ts"])) if str(e["tier"]).upper() in QUAD_PLUS]
 
 
-def match_stem_full(meta, stem, index_rows, source_id) -> dict:
-    """Full match record for one stem. Reads META only. status says which step could not run."""
+def _apply_cuts(out, events, cuts) -> None:
+    """
+    Give QUAD+ events the capture datetime from a cuts record (oldcomp_cuts.build_record).
+
+    An existing description row with no capture datetime is filled in place; an event with no row at
+    all gets a new row with method "cuts". Events that gained a capture leave unmatched_events.
+    """
+    pairing = cuts.get("pairing")
+    out["cut_pairing"] = {"status": (pairing or {}).get("status") or cuts.get("status"),
+                          "paired": bool(cuts.get("paired")), "cut_count": cuts.get("cut_count"),
+                          "segments": cuts.get("segments"), "clip_entries": cuts.get("clip_entries")}
+    covered = set()
+    for row in oldcomp_cuts.event_capture_rows(events, pairing):
+        covered.add(row["event_ts"])
+        have = next((m for m in out["matched"] if m["event_ts"] == row["event_ts"]), None)
+        if have is None:
+            out["matched"].append({"event_ts": row["event_ts"], "tier": row["tier"], "desc_timestamp_s": None,
+                                   "desc_label": None, "label_tier": None, "desc_index": None,
+                                   "delta_s": None, "method": "cuts", "capture_dt": row["capture_dt"],
+                                   "clip_name": row["clip_name"]})
+        elif have["capture_dt"] is None:
+            have.update(capture_dt=row["capture_dt"], clip_name=row["clip_name"], capture_source="cuts")
+    out["matched"].sort(key=lambda m: m["event_ts"])
+    out["unmatched_events"] = [u for u in out["unmatched_events"] if round(float(u["ts"]), 3) not in covered]
+
+
+def match_stem_full(meta, stem, index_rows, source_id, cuts=None) -> dict:
+    """
+    Full match record for one stem. Reads META only. status says which step could not run.
+
+    cuts is an optional oldcomp_cuts.build_record result for this stem. When its clip pairing is
+    paired, QUAD+ events get capture datetimes from it (see _apply_cuts).
+    """
     yt = match_youtube_id(stem, index_rows)
     yid = yt["youtube_id"]
     events = _scan_events(meta, stem)
@@ -241,6 +273,7 @@ def match_stem_full(meta, stem, index_rows, source_id) -> dict:
            "id_source": "title" if yid else None,
            "source_agrees": (source_id == yid) if (yid and source_id) else None,
            "description_format": None, "clip_entries": 0, "matched": [], "pairing": None, "fit": None,
+           "cut_pairing": None,
            "unmatched_events": _quad_plus_as_unmatched(events), "unmatched_description_entries": []}
     if not yid:
         out["status"] = "no_youtube_id"
@@ -259,6 +292,8 @@ def match_stem_full(meta, stem, index_rows, source_id) -> dict:
                matched=res["matched"], pairing=pairing, fit=res["fit"],
                unmatched_events=res["unmatched_events"],
                unmatched_description_entries=res["unmatched_description_entries"])
+    if cuts is not None:
+        _apply_cuts(out, events, cuts)
     return out
 
 
@@ -280,15 +315,21 @@ def local_stems(root) -> list:
     return sorted(p.stem for p in Path(root).iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
 
 
-def match_all(meta, stems, index_rows, source_ids, out_dir) -> list:
-    """Match every stem and write one <stem>.match.json per stem into out_dir (never into meta)."""
+def match_all(meta, stems, index_rows, source_ids, out_dir, cuts_dir=None) -> list:
+    """
+    Match every stem and write one <stem>.match.json per stem into out_dir (never into meta).
+
+    cuts_dir, when given, holds <stem>.cuts.json records from oldcomp_cuts; a stem without one gets no cut rows.
+    """
     out_dir = Path(out_dir)
     if Path(meta).resolve() in [out_dir.resolve(), *out_dir.resolve().parents]:
         raise ValueError(f"refusing to write inside OldCompilationsMeta: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     for stem in stems:
-        row = match_stem_full(meta, stem, index_rows, source_ids.get(stem))
+        cpath = oldcomp_cuts.cuts_path(cuts_dir, stem) if cuts_dir else None
+        cuts = json.loads(cpath.read_text(encoding="utf-8")) if cpath and cpath.exists() else None
+        row = match_stem_full(meta, stem, index_rows, source_ids.get(stem), cuts=cuts)
         (out_dir / (stem + ".match.json")).write_text(json.dumps(row, indent=1, ensure_ascii=False, default=str),
                                                       encoding="utf-8")
         rows.append(row)

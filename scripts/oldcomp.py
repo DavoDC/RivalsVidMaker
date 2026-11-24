@@ -13,6 +13,7 @@ import config  # noqa: E402
 import oldcomp_extract  # noqa: E402
 import oldcomp_gate  # noqa: E402
 import oldcomp_guard  # noqa: E402
+import oldcomp_cuts  # noqa: E402
 import oldcomp_match  # noqa: E402
 import oldcomp_scan  # noqa: E402
 
@@ -42,6 +43,14 @@ def main(argv=None) -> int:
     mt.add_argument("--meta", default=DEFAULT_META)
     mt.add_argument("--out", required=True, help="folder for <stem>.match.json; must be outside the meta folder")
     mt.add_argument("--only", help="substring of the video stem")
+    mt.add_argument("--cuts", help="folder of <stem>.cuts.json records from the cuts subcommand (optional)")
+    cu = sub.add_parser("cuts", help="detect clip boundaries per video (ffmpeg, idle priority) and pair with the clip list")
+    cu.add_argument("--root", default=DEFAULT_ROOT)
+    cu.add_argument("--meta", default=DEFAULT_META)
+    cu.add_argument("--out", required=True, help="folder for <stem>.cuts.json; refused inside OldCompilations or its Meta")
+    cu.add_argument("--only", help="substring of the video stem")
+    cu.add_argument("--timeout", type=int, default=oldcomp_cuts.DEFAULT_TIMEOUT_S, help="seconds per video")
+    cu.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
     ex = sub.add_parser("extract", help="cut planned QUAD+ clips for one stem into a staging folder")
     ex.add_argument("--stem", required=True)
     ex.add_argument("--character", required=True)
@@ -74,10 +83,26 @@ def main(argv=None) -> int:
         print(json.dumps(oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character, matches=matches),
                          indent=1, ensure_ascii=False))
         return 0
+    if a.cmd == "cuts":
+        cfg = config.load(Path(__file__).resolve().parent.parent / "config" / "config.json")
+        oldcomp_cuts.check_out_dir(a.out, [a.root, a.meta])
+        Path(a.out).mkdir(parents=True, exist_ok=True)
+        index = oldcomp_match.load_channel_index(a.meta)
+        stems = [s for s in oldcomp_match.local_stems(a.root) if not a.only or a.only in s]
+        print(f"{'stem':60} {'cuts':>4} {'clips':>5} {'paired':>6} status")
+        for stem in stems:
+            yid = oldcomp_match.match_youtube_id(stem, index)["youtube_id"]
+            video = Path(a.root) / (stem + ".mp4")
+            rec = oldcomp_cuts.build_record(a.meta, stem, yid, a.ffmpeg or cfg.ffmpeg, video, timeout_s=a.timeout)
+            oldcomp_cuts.cuts_path(a.out, stem).write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str),
+                                                           encoding="utf-8")
+            print(f"{stem[:60]:60} {str(rec['cut_count']):>4} {str(rec['clip_entries']):>5} "
+                  f"{'y' if rec['paired'] else 'n':>6} {rec['status']}", flush=True)
+        return 0
     if a.cmd == "match":
         stems = [s for s in oldcomp_match.local_stems(a.root) if not a.only or a.only in s]
         rows = oldcomp_match.match_all(a.meta, stems, oldcomp_match.load_channel_index(a.meta),
-                                       oldcomp_match.load_source_ids(a.meta), a.out)
+                                       oldcomp_match.load_source_ids(a.meta), a.out, cuts_dir=a.cuts)
         print(f"{'stem':60} {'id':4} {'matched':>7} {'unm_ev':>6} {'unm_desc':>8} status")
         for r in rows:
             print(f"{r['stem'][:60]:60} {'y' if r['youtube_id'] else 'n':4} {len(r['matched']):>7} "

@@ -1,0 +1,148 @@
+"""
+oldcomp_cuts.py - find clip boundaries inside an OldCompilations video and pair them with its clip list.
+
+A compilation is clips joined end to end. detect_cuts runs one cheap ffmpeg pass per video (2 fps,
+160 px wide, scene-change select, idle priority, timeout) and returns the cut times and the duration.
+pair_segments pairs the Nth segment with the Nth clip-list entry, and only when the counts agree:
+when they differ nothing is paired and the counts are reported. event_capture_rows then gives each
+QUAD/PENTA/HEXA scan event the clip's capture datetime plus its offset inside the segment.
+
+Read-only for every input. The only file written is the record JSON that the caller places in its
+own output folder (see scripts/oldcomp.py cuts).
+"""
+
+import os
+import re
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import desc_parser
+import winproc
+
+QUAD_PLUS = ("QUAD", "PENTA", "HEXA")
+SCENE_THRESHOLD = 0.4
+SAMPLE_FPS = 2
+SCALE_WIDTH = 160
+DEFAULT_TIMEOUT_S = 900
+SCENE_FILTER = f"fps={SAMPLE_FPS},scale={SCALE_WIDTH}:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo"
+_DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
+_PTS_TIME = re.compile(r"pts_time:([\d.]+)")
+_IDLE_PRIORITY_CLASS = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0x40)
+
+
+def parse_ffmpeg_output(stderr: str) -> dict:
+    """Duration in seconds (or None) and the sorted scene-cut times, dropping any at 0 s."""
+    dm = _DURATION.search(stderr or "")
+    duration = int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3)) if dm else None
+    cuts = sorted({float(t) for t in _PTS_TIME.findall(stderr or "")} - {0.0})
+    return {"duration_s": duration, "cut_times": cuts}
+
+
+def detect_cuts(video, ffmpeg, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
+    """
+    Scene-change cut times for one video. status is "ok", "timeout" or "ffmpeg_failed".
+
+    Runs at idle priority with no console window. Writes nothing: the output is the null muxer.
+    """
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(video), "-map", "0:v:0",
+           "-vf", SCENE_FILTER, "-an", "-f", "null", "-"]
+    flags = (winproc.NO_WINDOW | _IDLE_PRIORITY_CLASS) if os.name == "nt" else 0
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout_s, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout", "cut_times": [], "duration_s": None}
+    stderr = r.stderr.decode("utf-8", errors="replace")
+    if r.returncode != 0:
+        return {"status": "ffmpeg_failed", "cut_times": [], "duration_s": None, "error": stderr[-500:]}
+    return {"status": "ok", **parse_ffmpeg_output(stderr)}
+
+
+def pair_segments(cut_times, duration_s, clips) -> dict:
+    """
+    Pair segments (cut points plus both ends) with clip-list entries, in order, when the counts agree.
+
+    status is "paired", "no_duration", "no_clips", "count_mismatch" or "unparsed_clip_name". pairs is
+    filled only when paired: {segment, start_s, end_s, clip_name, capture_dt} per segment.
+    """
+    cuts = sorted(t for t in cut_times if duration_s is not None and 0.0 < t < duration_s)
+    n_seg = len(cuts) + 1
+    out = {"cut_count": len(cuts), "segments": n_seg if duration_s is not None else None,
+           "clips": len(clips), "pairs": [], "duration_s": duration_s}
+    if duration_s is None:
+        return {**out, "status": "no_duration"}
+    if not clips:
+        return {**out, "status": "no_clips"}
+    if n_seg != len(clips):
+        return {**out, "status": "count_mismatch"}
+    if any(c["capture_dt"] is None for c in clips):
+        return {**out, "status": "unparsed_clip_name"}
+    bounds = [0.0, *cuts, float(duration_s)]
+    pairs = [{"segment": i, "start_s": bounds[i], "end_s": bounds[i + 1], "clip_name": c["raw_name"],
+              "capture_dt": c["capture_dt"].isoformat()} for i, c in enumerate(clips)]
+    return {**out, "status": "paired", "pairs": pairs}
+
+
+def event_capture_rows(events, pairing) -> list:
+    """
+    One row per QUAD/PENTA/HEXA event inside a paired segment: capture = segment clip's capture + offset.
+
+    Returns [] unless pairing status is "paired". Method is always "cuts".
+    """
+    if not pairing or pairing.get("status") != "paired":
+        return []
+    rows = []
+    for e in sorted(events or [], key=lambda e: float(e["ts"])):
+        tier = str(e["tier"]).upper()
+        ts = float(e["ts"])
+        if tier not in QUAD_PLUS:
+            continue
+        seg = next((p for p in pairing["pairs"] if p["start_s"] <= ts < p["end_s"]), None)
+        if seg is None and pairing["pairs"] and ts == pairing["pairs"][-1]["end_s"]:
+            seg = pairing["pairs"][-1]
+        if seg is None:
+            continue
+        offset = ts - seg["start_s"]
+        capture = datetime.fromisoformat(seg["capture_dt"]) + timedelta(seconds=offset)
+        rows.append({"event_ts": round(ts, 3), "tier": tier, "capture_dt": capture.isoformat(),
+                     "clip_name": seg["clip_name"], "segment": seg["segment"],
+                     "offset_s": round(offset, 3), "method": "cuts"})
+    return rows
+
+
+def build_record(meta, stem, youtube_id, ffmpeg, video, timeout_s: float = DEFAULT_TIMEOUT_S,
+                 detector=detect_cuts) -> dict:
+    """
+    Detect cuts in one video and pair them with its description clip list. Reads META and the video.
+
+    status is "ok" when detection ran, otherwise "no_youtube_id", "no_description", or the detector's
+    failure status. paired is True only when pairing status is "paired". Scan events are not needed
+    here: match_stem_full applies them via event_capture_rows.
+    """
+    rec = {"stem": stem, "youtube_id": youtube_id, "video": str(video), "status": None,
+           "cut_count": None, "segments": None, "clip_entries": None, "paired": False, "pairing": None}
+    if not youtube_id:
+        return {**rec, "status": "no_youtube_id"}
+    desc = Path(meta) / "channel" / youtube_id / "description.txt"
+    if not desc.exists():
+        return {**rec, "status": "no_description"}
+    parsed = desc_parser.parse_description(desc.read_text(encoding="utf-8-sig"))
+    det = detector(video, ffmpeg, timeout_s=timeout_s)
+    if det["status"] != "ok":
+        return {**rec, "status": det["status"]}
+    pairing = pair_segments(det["cut_times"], det["duration_s"], parsed["clips"])
+    return {**rec, "status": "ok", "cut_count": pairing["cut_count"], "segments": pairing["segments"],
+            "clip_entries": pairing["clips"], "paired": pairing["status"] == "paired", "pairing": pairing}
+
+
+def cuts_path(out_dir, stem) -> Path:
+    return Path(out_dir) / (stem + ".cuts.json")
+
+
+def check_out_dir(out_dir, forbidden) -> None:
+    """Raise ValueError when out_dir is, or sits inside, any forbidden folder (OldCompilations, its Meta)."""
+    target = Path(out_dir).resolve()
+    for root in forbidden:
+        r = Path(root).resolve()
+        if r == target or r in target.parents:
+            raise ValueError(f"refusing to write inside {r}: {target}")
