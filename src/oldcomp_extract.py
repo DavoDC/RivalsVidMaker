@@ -5,8 +5,9 @@ plan_* functions read a saved scan summary (OldCompilationsMeta/scan/<stem>/summ
 read-only. extract_stem cuts the planned clips with ffmpeg into a STAGING folder only (never inside
 OldCompilations, its Meta folder or the archive) and writes a per-video manifest with sha256s for
 the gate. Nothing here deletes, moves or renames any file. Saved events are {"tier", "ts"}
-dicts, so the one stamp "ts" serves as both the event start and the peak stamp: the cut runs
-PRE_S seconds before it and POST_S seconds after it.
+dicts. Events are grouped into chains (ko_streaks rules); a QUAD+ chain is cut as one clip from
+PRE_S seconds before its first event to POST_S seconds after its peak. Chains topped by DOUBLE or
+TRIPLE are manifest only.
 """
 
 import hashlib
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 import clip_names
+import ko_streaks
 import oldcomp_guard
 import winproc
 
@@ -29,33 +31,47 @@ POST_S = 3.0
 _STEM_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_")
 
 
+def chains(events) -> list[dict]:
+    """
+    Group saved events into chains with ko_streaks.build_streaks (same gap and strictly-rising-tier
+    rule as the live streaks). Each chain: {"tier" (top), "start_ts", "max_ts", "end_ts", "events"}.
+    """
+    return ko_streaks.build_streaks([{"ts": float(e["ts"]), "tier": str(e["tier"]).upper()} for e in events])
+
+
 def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime], character,
                     matched_dt: dict | None = None) -> list[dict]:
     """
-    Rows {tier, start_s, end_s, clip_name, ffmpeg_args, clock} for QUAD/PENTA/HEXA events, by start_s.
+    One row {tier, chain_tiers, start_s, end_s, event_ts, clip_name, ffmpeg_args, clock} per chain
+    whose top tier is QUAD/PENTA/HEXA, by start_s.
+
+    The clip is the whole build-up: start_s = first event of the chain minus PRE_S (clamped at 0),
+    end_s = last event of the chain plus POST_S. tier is the top tier, event_ts the peak stamp, and
+    chain_tiers the tiers in order. Chains topped by DOUBLE or TRIPLE get no row (manifest only).
 
     matched_dt maps an event ts (rounded to 3 dp) to the capture datetime at that stamp, taken from
-    a description match. Such rows get clock "description" and their window start is that datetime
-    shifted by the window offset. Every other row uses capture_dt_fn(stem, start_s) and is tagged
-    clock "standin". ffmpeg_args are input-seek args ("-ss", "-t") for the caller to place around its
-    -i. Raises ValueError if two rows would share a clip name.
+    a description match. If any event in the chain has one, the row gets clock "description" and its
+    window start is that datetime shifted by the offset from that event. Otherwise the row uses
+    capture_dt_fn(stem, start_s) and clock "standin". ffmpeg_args are input-seek args ("-ss", "-t")
+    for the caller to place around its -i. Raises ValueError if two rows would share a clip name.
     """
     rows = []
-    for ev in sorted(events, key=lambda e: float(e["ts"])):
-        tier = str(ev["tier"]).upper()
-        if tier not in EXTRACT_TIERS:
+    for ch in chains(events):
+        if ch["tier"] not in EXTRACT_TIERS:
             continue
-        ts = float(ev["ts"])
-        start_s = max(0.0, ts - PRE_S)
-        end_s = ts + POST_S
-        stamp_dt = (matched_dt or {}).get(round(ts, 3))
-        if stamp_dt is not None:
-            start_dt, clock = stamp_dt + timedelta(seconds=start_s - ts), "description"
+        start_s = max(0.0, ch["start_ts"] - PRE_S)
+        end_s = ch["end_ts"] + POST_S
+        anchor = next(((e["ts"], matched_dt[round(e["ts"], 3)]) for e in ch["events"]
+                       if (matched_dt or {}).get(round(e["ts"], 3)) is not None), None)
+        if anchor is not None:
+            anchor_ts, stamp_dt = anchor
+            start_dt, clock = stamp_dt + timedelta(seconds=start_s - anchor_ts), "description"
         else:
             start_dt, clock = capture_dt_fn(stem, start_s), "standin"
-        clip_name = clip_names.standard_clip_name(character, start_dt, tier)
-        rows.append({"tier": tier, "start_s": round(start_s, 3), "end_s": round(end_s, 3),
-                     "event_ts": round(ts, 3), "clip_name": clip_name, "clock": clock,
+        clip_name = clip_names.standard_clip_name(character, start_dt, ch["tier"])
+        rows.append({"tier": ch["tier"], "chain_tiers": [e["tier"] for e in ch["events"]],
+                     "start_s": round(start_s, 3), "end_s": round(end_s, 3),
+                     "event_ts": round(ch["max_ts"], 3), "clip_name": clip_name, "clock": clock,
                      "ffmpeg_args": ["-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}"]})
     names = [r["clip_name"] for r in rows]
     dupes = sorted({n for n in names if names.count(n) > 1})
@@ -65,10 +81,9 @@ def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime
 
 
 def manifest_only_events(events) -> list[dict]:
-    """Every event not cut (TRIPLE, DOUBLE, KO, anything else), in time order, as saved."""
-    return [{"tier": str(ev["tier"]).upper(), "ts": float(ev["ts"])}
-            for ev in sorted(events, key=lambda e: float(e["ts"]))
-            if str(ev["tier"]).upper() not in EXTRACT_TIERS]
+    """Every event in a chain that is not cut (topped by DOUBLE, TRIPLE, KO, ...), in time order."""
+    return sorted(({"tier": e["tier"], "ts": e["ts"]} for ch in chains(events)
+                   if ch["tier"] not in EXTRACT_TIERS for e in ch["events"]), key=lambda e: e["ts"])
 
 
 def stem_capture_dt(stem) -> Callable[[str, float], datetime]:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import ko_streaks
 import oldcomp_extract
 
 REPO = Path(__file__).resolve().parent.parent
@@ -18,11 +19,15 @@ def _capture(stem, t_s):
     return datetime(2025, 5, 18, 12, 0, 0) + timedelta(seconds=int(t_s))
 
 
-def test_only_quad_penta_hexa_are_planned():
+def test_chain_of_double_to_hexa_is_one_clip_from_first_kill_to_peak():
+    # Gaps of 10, 10, 20, 20 s are all within the ko_streaks gap, so the whole build-up is one chain.
     events = [{"tier": "DOUBLE", "ts": 10.0}, {"tier": "TRIPLE", "ts": 20.0},
               {"tier": "QUAD", "ts": 30.0}, {"tier": "PENTA", "ts": 50.0}, {"tier": "HEXA", "ts": 70.0}]
     plan = oldcomp_extract.plan_extraction(events, STEM, _capture, "THOR")
-    assert [r["tier"] for r in plan] == ["QUAD", "PENTA", "HEXA"]
+    assert len(plan) == 1
+    assert plan[0]["tier"] == "HEXA"
+    assert plan[0]["chain_tiers"] == ["DOUBLE", "TRIPLE", "QUAD", "PENTA", "HEXA"]
+    assert (plan[0]["start_s"], plan[0]["end_s"]) == (6.0, 73.0)
 
 
 def test_window_is_4s_before_and_3s_after_stamp():
@@ -65,11 +70,57 @@ def test_empty_and_no_extract_tier_events_give_empty_plan():
     assert oldcomp_extract.plan_extraction([{"tier": "KO", "ts": 5.0}], STEM, _capture, "THOR") == []
 
 
-def test_manifest_only_holds_everything_not_planned_in_time_order():
+def test_manifest_only_holds_events_of_chains_not_planned_in_time_order():
+    # KO 1 -> DOUBLE 5 -> QUAD 10 is one planned chain (inside its clip); the TRIPLE 40 s later is alone.
     events = [{"tier": "TRIPLE", "ts": 50.0}, {"tier": "QUAD", "ts": 10.0}, {"tier": "DOUBLE", "ts": 5.0},
               {"tier": "KO", "ts": 1.0}]
-    assert oldcomp_extract.manifest_only_events(events) == [
-        {"tier": "KO", "ts": 1.0}, {"tier": "DOUBLE", "ts": 5.0}, {"tier": "TRIPLE", "ts": 50.0}]
+    assert oldcomp_extract.manifest_only_events(events) == [{"tier": "TRIPLE", "ts": 50.0}]
+
+
+def test_lone_triple_is_manifest_only_and_plans_nothing():
+    events = [{"tier": "TRIPLE", "ts": 50.0}]
+    assert oldcomp_extract.plan_extraction(events, STEM, _capture, "THOR") == []
+    assert oldcomp_extract.manifest_only_events(events) == [{"tier": "TRIPLE", "ts": 50.0}]
+
+
+def test_two_separate_quads_give_two_clips():
+    events = [{"tier": "QUAD", "ts": 100.0}, {"tier": "QUAD", "ts": 200.0}]
+    plan = oldcomp_extract.plan_extraction(events, STEM, _capture, "THOR")
+    assert [(r["start_s"], r["end_s"]) for r in plan] == [(96.0, 103.0), (196.0, 203.0)]
+    assert [r["chain_tiers"] for r in plan] == [["QUAD"], ["QUAD"]]
+
+
+def test_double_triple_quad_penta_chain_gives_one_clip_to_penta_peak():
+    events = [{"tier": "DOUBLE", "ts": 100.0}, {"tier": "TRIPLE", "ts": 105.0},
+              {"tier": "QUAD", "ts": 110.0}, {"tier": "PENTA", "ts": 115.0}]
+    plan = oldcomp_extract.plan_extraction(events, STEM, _capture, "THOR")
+    assert len(plan) == 1
+    row = plan[0]
+    assert row["tier"] == "PENTA"
+    assert row["event_ts"] == 115.0
+    assert row["chain_tiers"] == ["DOUBLE", "TRIPLE", "QUAD", "PENTA"]
+    assert (row["start_s"], row["end_s"]) == (96.0, 118.0)
+    assert row["ffmpeg_args"] == ["-ss", "96.000", "-t", "22.000"]
+
+
+def test_chain_gap_is_the_ko_streaks_constant_inclusive():
+    gap = ko_streaks.MAX_STREAK_GAP_SECS
+    joined = [{"tier": "QUAD", "ts": 100.0}, {"tier": "PENTA", "ts": 100.0 + gap}]
+    split = [{"tier": "QUAD", "ts": 100.0}, {"tier": "PENTA", "ts": 100.0 + gap + 0.5}]
+    assert [r["chain_tiers"] for r in oldcomp_extract.plan_extraction(joined, STEM, _capture, "THOR")] == [
+        ["QUAD", "PENTA"]]
+    assert [r["chain_tiers"] for r in oldcomp_extract.plan_extraction(split, STEM, _capture, "THOR")] == [
+        ["QUAD"], ["PENTA"]]
+
+
+def test_chain_description_clock_anchors_on_any_matched_event_in_chain():
+    # The QUAD at 105 s has a description capture time; the chain starts at DOUBLE 100 s, so the
+    # window start (96 s) is 9 s before that stamp.
+    events = [{"tier": "DOUBLE", "ts": 100.0}, {"tier": "QUAD", "ts": 105.0}]
+    matched = {105.0: datetime(2025, 5, 18, 9, 30, 0)}
+    plan = oldcomp_extract.plan_extraction(events, STEM, _capture, "THOR", matched_dt=matched)
+    assert plan[0]["clock"] == "description"
+    assert plan[0]["clip_name"] == "THOR_2025-05-18_09-29-51_QUAD.mp4"
 
 
 def test_stem_capture_dt_uses_stem_date_and_offset():
@@ -94,8 +145,10 @@ def test_plan_for_stem_reads_summary_and_returns_plan_and_manifest(tmp_path):
     out = oldcomp_extract.plan_for_stem(meta, STEM, "THOR")
     assert out["stem"] == STEM
     assert out["character"] == "THOR"
+    # DOUBLE 6.7 s before PENTA is the same chain, so the DOUBLE is inside the one clip.
     assert [r["tier"] for r in out["plan"]] == ["PENTA"]
-    assert out["manifest_only"] == [{"tier": "DOUBLE", "ts": 15.8}]
+    assert out["plan"][0]["chain_tiers"] == ["DOUBLE", "PENTA"]
+    assert out["manifest_only"] == []
 
 
 def test_plan_for_stem_writes_nothing(tmp_path):
