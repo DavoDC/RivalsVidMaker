@@ -51,6 +51,7 @@ def main(argv=None) -> int:
     cu.add_argument("--only", help="substring of the video stem")
     cu.add_argument("--timeout", type=int, default=oldcomp_cuts.DEFAULT_TIMEOUT_S, help="seconds per video")
     cu.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
+    cu.add_argument("--force", action="store_true", help="rescan even when a finished record is saved")
     cu.add_argument("--card-ref", required=True, help="reference Thor hammer end card crop (image, 400x400 crop of the card)")
     ex = sub.add_parser("extract", help="cut planned QUAD+ clips for one stem into a staging folder")
     ex.add_argument("--stem", required=True)
@@ -99,9 +100,10 @@ def main(argv=None) -> int:
         for stem in stems:
             yid = oldcomp_match.match_youtube_id(stem, index)["youtube_id"]
             video = Path(a.root) / (stem + ".mp4")
-            rec = oldcomp_cuts.build_record(a.meta, stem, yid, a.ffmpeg or cfg.ffmpeg, video, timeout_s=a.timeout, detector=detector)
-            oldcomp_cuts.cuts_path(a.out, stem).write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str),
-                                                           encoding="utf-8")
+            rec = None if a.force else oldcomp_cuts.cached_record(a.out, stem, video)
+            if rec is None:
+                rec = oldcomp_cuts.build_record(a.meta, stem, yid, a.ffmpeg or cfg.ffmpeg, video, timeout_s=a.timeout, detector=detector)
+                oldcomp_cuts.write_record(a.out, stem, rec)
             print(f"{stem[:60]:60} {str(rec['cut_count']):>4} {str(rec['clip_entries']):>5} "
                   f"{'y' if rec['paired'] else 'n':>6} {rec['status']}", flush=True)
         return 0

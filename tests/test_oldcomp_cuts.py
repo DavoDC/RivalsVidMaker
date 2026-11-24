@@ -285,3 +285,22 @@ def test_build_record_stores_the_cut_times_from_the_end_card_detector(tmp_path):
     assert rec["status"] == "ok"
     assert rec["cut_times"] == [30.0, 58.5]
     assert rec["segments"] == 3 and rec["clip_entries"] == 3 and rec["paired"] is True
+
+
+def test_cached_record_reuses_an_ok_record_for_the_same_video(tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    rec = {"stem": "v", "status": "ok", "video": str(video), "video_size": 1}
+    oldcomp_cuts.write_record(tmp_path, "v", rec)
+    assert oldcomp_cuts.cached_record(tmp_path, "v", video)["status"] == "ok"
+
+
+def test_cached_record_ignores_failed_changed_or_corrupt_records(tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    oldcomp_cuts.write_record(tmp_path, "v", {"status": "timeout", "video_size": 1})
+    assert oldcomp_cuts.cached_record(tmp_path, "v", video) is None
+    oldcomp_cuts.write_record(tmp_path, "v", {"status": "ok", "video_size": 99})
+    assert oldcomp_cuts.cached_record(tmp_path, "v", video) is None
+    oldcomp_cuts.cuts_path(tmp_path, "v").write_text("{broken", encoding="utf-8")
+    assert oldcomp_cuts.cached_record(tmp_path, "v", video) is None

@@ -13,6 +13,7 @@ Read-only for every input. The only file written is the record JSON that the cal
 own output folder (see scripts/oldcomp.py cuts).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -134,7 +135,7 @@ def build_record(meta, stem, youtube_id, ffmpeg, video, timeout_s: float = DEFAU
     """
     rec = {"stem": stem, "youtube_id": youtube_id, "video": str(video), "status": None,
            "cut_count": None, "segments": None, "clip_entries": None, "paired": False, "pairing": None,
-           "cut_times": None}
+           "cut_times": None, "video_size": Path(video).stat().st_size if Path(video).exists() else None}
     if not youtube_id:
         return {**rec, "status": "no_youtube_id"}
     desc = Path(meta) / "channel" / youtube_id / "description.txt"
@@ -261,3 +262,22 @@ def check_out_dir(out_dir, forbidden) -> None:
         r = Path(root).resolve()
         if r == target or r in target.parents:
             raise ValueError(f"refusing to write inside {r}: {target}")
+
+
+def write_record(out_dir, stem, rec) -> None:
+    """Write a cuts record atomically so a stop mid-write never leaves a corrupt cache file."""
+    path = cuts_path(out_dir, stem)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def cached_record(out_dir, stem, video):
+    """The saved record when it finished ok for a video of the same size, else None (rescan)."""
+    try:
+        rec = json.loads(cuts_path(out_dir, stem).read_text(encoding="utf-8"))
+        if rec.get("status") == "ok" and rec.get("video_size") == Path(video).stat().st_size:
+            return rec
+    except (OSError, ValueError):
+        pass
+    return None
