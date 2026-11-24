@@ -16,8 +16,6 @@ import oldcomp_scan  # noqa: E402
 
 DEFAULT_ROOT = r"C:\Users\David\Videos\MarvelRivals\OldCompilations"
 DEFAULT_META = r"C:\Users\David\Videos\MarvelRivals\OldCompilationsMeta"
-DEFAULT_STATE = (r"C:\Users\David\GitHubRepos\Claude_Workspace\ClaudeOnly\memory\project"
-                 r"\rvm-oldcompilations\STATE.json")
 
 
 def main(argv=None) -> int:
@@ -27,7 +25,7 @@ def main(argv=None) -> int:
     sc = sub.add_parser("scan", help="scan videos with the NCC scanner")
     sc.add_argument("--root", default=DEFAULT_ROOT)
     sc.add_argument("--meta", default=DEFAULT_META)
-    sc.add_argument("--state", default=DEFAULT_STATE)
+    sc.add_argument("--state", required=True, help="path to the run state JSON")
     sc.add_argument("--only", help="substring of the video stem")
     sc.add_argument("--max-videos", type=int)
     sc.add_argument("--order", default="shortest-first", choices=["shortest-first"])
