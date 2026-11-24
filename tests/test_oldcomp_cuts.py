@@ -6,6 +6,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import oldcomp_cuts
@@ -192,3 +193,95 @@ def test_match_all_reads_cut_records_from_cuts_dir(tmp_path):
     assert rows[0]["matched"][0]["capture_dt"] == "2025-09-01T11:00:02"
     written = json.loads((out_dir / (STEM + ".match.json")).read_text(encoding="utf-8"))
     assert written["matched"][0]["method"] == "cuts"
+
+
+def test_card_correlation_is_one_for_the_reference_and_ignores_brightness():
+    ref = np.arange(16, dtype=np.uint8).reshape(4, 4) * 10
+    assert oldcomp_cuts.card_correlation(ref, oldcomp_cuts.standardize(ref)) == pytest.approx(1.0)
+    dimmer = (ref // 2).astype(np.uint8)
+    assert oldcomp_cuts.card_correlation(dimmer, oldcomp_cuts.standardize(ref)) == pytest.approx(1.0, abs=0.02)
+
+
+def test_card_correlation_of_a_flat_frame_or_flat_reference_is_zero():
+    ref = np.arange(16, dtype=np.uint8).reshape(4, 4)
+    assert oldcomp_cuts.card_correlation(np.zeros((4, 4), np.uint8), oldcomp_cuts.standardize(ref)) == 0.0
+    assert oldcomp_cuts.card_correlation(ref, oldcomp_cuts.standardize(np.zeros((4, 4)))) == 0.0
+
+
+def test_card_runs_are_contiguous_samples_above_threshold():
+    series = [(0.0, 0.1), (0.5, 0.9), (1.0, 0.2), (1.5, 0.8), (2.0, 0.7), (2.5, 0.1)]
+    assert oldcomp_cuts.card_runs(series, 0.6) == [(0.5, 0.5), (1.5, 2.0)]
+
+
+def test_card_run_still_open_at_the_end_is_closed():
+    assert oldcomp_cuts.card_runs([(0.0, 0.1), (0.5, 0.9)], 0.6) == [(0.5, 0.5)]
+
+
+def test_pair_cards_uses_each_card_end_as_a_join_and_pairs_in_order():
+    runs = [(25.5, 30.0), (58.0, 58.5), (95.0, 100.5)]
+    res = oldcomp_cuts.pair_cards(runs, _clip_entries(CLIPS))
+    assert res["status"] == "paired"
+    assert res["card_count"] == 3 and res["segments"] == 3
+    assert [(p["start_s"], p["end_s"]) for p in res["pairs"]] == [(0.0, 30.0), (30.0, 58.5), (58.5, 100.5)]
+    assert res["pairs"][2]["clip_name"] == "THOR_2025-09-01_12-00-00.mp4"
+
+
+def test_pair_cards_count_mismatch_pairs_nothing():
+    runs = [(25.5, 30.0), (58.0, 58.5)]
+    res = oldcomp_cuts.pair_cards(runs, _clip_entries(CLIPS))
+    assert res["status"] == "count_mismatch"
+    assert res["card_count"] == 2 and res["clips"] == 3 and res["pairs"] == []
+
+
+def test_pair_cards_with_no_cards_says_so():
+    assert oldcomp_cuts.pair_cards([], _clip_entries(CLIPS))["status"] == "no_cards"
+
+
+def _card_video(path: Path, ffmpeg: str):
+    """4 s of 1920x1080 testsrc at 4 fps: the reference crop is taken from its first frame."""
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "testsrc=size=1920x1080:rate=4:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    str(path)], check=True, capture_output=True, timeout=120)
+
+
+def test_detect_end_cards_finds_the_reference_frame_in_a_generated_video(tmp_path):
+    ff = _ffmpeg()
+    video = tmp_path / "cards.mp4"
+    _card_video(video, ff)
+    raw = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-i", str(video), "-map", "0:v:0", "-vf",
+                          "crop=400:400:760:340,select=eq(n\\,0)", "-frames:v", "1", "-f", "rawvideo",
+                          "-pix_fmt", "gray", "pipe:1"], check=True, capture_output=True, timeout=120).stdout
+    ref = np.frombuffer(raw, dtype=np.uint8).reshape(400, 400)
+    res = oldcomp_cuts.detect_end_cards(video, ff, ref, timeout_s=120, thr=0.9)
+    assert res["status"] == "ok"
+    assert res["duration_s"] == pytest.approx(4.0, abs=0.3)
+    assert res["card_runs"] and res["card_runs"][0][0] == pytest.approx(0.0, abs=0.01)
+    assert len(res["series"]) >= 6
+
+
+def test_detect_end_cards_without_a_reference_says_so(tmp_path):
+    assert oldcomp_cuts.detect_end_cards(tmp_path / "x.mp4", "ffmpeg", None)["status"] == "no_reference"
+
+
+def test_cards_as_cuts_turns_card_ends_into_cut_times_and_the_last_card_into_the_duration():
+    runs = [(25.5, 30.0), (58.0, 58.5), (95.0, 100.5)]
+    det = oldcomp_cuts.cards_as_cuts({"status": "ok", "card_runs": runs, "duration_s": 885.0})
+    assert det["status"] == "ok"
+    assert det["cut_times"] == [30.0, 58.5]
+    assert det["duration_s"] == 100.5
+
+
+def test_cards_as_cuts_passes_a_failed_detection_through():
+    det = oldcomp_cuts.cards_as_cuts({"status": "timeout", "card_runs": [], "duration_s": None})
+    assert det["status"] == "timeout"
+
+
+def test_build_record_stores_the_cut_times_from_the_end_card_detector(tmp_path):
+    meta = _meta(tmp_path, [])
+    runs = [(25.5, 30.0), (58.0, 58.5), (95.0, 100.5)]
+    rec = oldcomp_cuts.build_record(meta, STEM, YID, "ffmpeg", timeout_s=5, video=tmp_path / "x.mp4",
+                                    detector=lambda v, f, timeout_s: oldcomp_cuts.cards_as_cuts(
+                                        {"status": "ok", "card_runs": runs, "duration_s": 885.0}))
+    assert rec["status"] == "ok"
+    assert rec["cut_times"] == [30.0, 58.5]
+    assert rec["segments"] == 3 and rec["clip_entries"] == 3 and rec["paired"] is True

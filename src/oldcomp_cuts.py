@@ -1,9 +1,11 @@
 """
 oldcomp_cuts.py - find clip boundaries inside an OldCompilations video and pair them with its clip list.
 
-A compilation is clips joined end to end. detect_cuts runs one cheap ffmpeg pass per video (2 fps,
-160 px wide, scene-change select, idle priority, timeout) and returns the cut times and the duration.
-pair_segments pairs the Nth segment with the Nth clip-list entry, and only when the counts agree:
+A compilation is clips joined end to end, and every clip ends with a black Thor-hammer end card.
+detect_end_cards finds those cards (one ffmpeg pass per video, 2 fps, a fixed crop correlated against a
+reference crop, idle priority, timeout); cards_as_cuts turns the card ends into cut times. detect_cuts is
+the older scene-change pass, kept for comparison. pair_segments pairs the Nth segment with the Nth
+clip-list entry, and only when the counts agree:
 when they differ nothing is paired and the counts are reported. event_capture_rows then gives each
 QUAD/PENTA/HEXA scan event the clip's capture datetime plus its offset inside the segment.
 
@@ -14,13 +16,24 @@ own output folder (see scripts/oldcomp.py cuts).
 import os
 import re
 import subprocess
+import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import desc_parser
+import numpy as np
 import winproc
 
 QUAD_PLUS = ("QUAD", "PENTA", "HEXA")
+# Every clip in an old compilation ends with a black Thor-hammer end card (David, 2026-11-24). The card is
+# the segmentation landmark: a fixed 400x400 crop at full 1920x1080 (x 760, y 340), correlated against a
+# reference crop taken from the same video. Sampled at 2 fps, gray.
+CARD_CROP = "crop=400:400:760:340"
+CARD_SIZE = 400
+CARD_FPS = 2
+# shortcut: swept on 3 test compilations only (Sep 2025 Part 2, Oct 2025 Part 1, Jan 2026 Peak Power), one value for all, no per-video tuning; upgrade when more videos are scanned and a count disagrees
+CARD_THRESHOLD = 0.6
 SCENE_THRESHOLD = 0.4
 SAMPLE_FPS = 2
 SCALE_WIDTH = 160
@@ -120,7 +133,8 @@ def build_record(meta, stem, youtube_id, ffmpeg, video, timeout_s: float = DEFAU
     here: match_stem_full applies them via event_capture_rows.
     """
     rec = {"stem": stem, "youtube_id": youtube_id, "video": str(video), "status": None,
-           "cut_count": None, "segments": None, "clip_entries": None, "paired": False, "pairing": None}
+           "cut_count": None, "segments": None, "clip_entries": None, "paired": False, "pairing": None,
+           "cut_times": None}
     if not youtube_id:
         return {**rec, "status": "no_youtube_id"}
     desc = Path(meta) / "channel" / youtube_id / "description.txt"
@@ -132,7 +146,108 @@ def build_record(meta, stem, youtube_id, ffmpeg, video, timeout_s: float = DEFAU
         return {**rec, "status": det["status"]}
     pairing = pair_segments(det["cut_times"], det["duration_s"], parsed["clips"])
     return {**rec, "status": "ok", "cut_count": pairing["cut_count"], "segments": pairing["segments"],
-            "clip_entries": pairing["clips"], "paired": pairing["status"] == "paired", "pairing": pairing}
+            "clip_entries": pairing["clips"], "paired": pairing["status"] == "paired", "pairing": pairing,
+            "cut_times": det["cut_times"]}
+
+
+def standardize(a):
+    """Flatten to float64 and scale to zero mean, unit spread. None for a flat (constant) array."""
+    a = np.asarray(a, dtype=np.float64).ravel()
+    sd = a.std()
+    return None if sd == 0 else (a - a.mean()) / sd
+
+
+def card_correlation(frame, ref_std) -> float:
+    """Correlation of one frame crop with the standardized reference crop. Intensity-invariant; 0 if flat."""
+    f = standardize(frame)
+    if f is None or ref_std is None or f.shape != ref_std.shape:
+        return 0.0
+    return float((f * ref_std).mean())
+
+
+def card_runs(series, thr: float) -> list:
+    """Contiguous (start_s, end_s) spans of samples whose score is above thr."""
+    found, start, last = [], None, None
+    for t, score in series:
+        if score > thr:
+            start = t if start is None else start
+            last = t
+        elif start is not None:
+            found.append((start, last))
+            start = None
+    if start is not None:
+        found.append((start, last))
+    return found
+
+
+def pair_cards(runs, clips) -> dict:
+    """
+    Pair end-card runs with the clip list. Each card's end is a join; the video's last card closes the
+    last segment, so the cut points are every card end but the last. Same count rule as pair_segments.
+    """
+    ends = [e for _, e in runs]
+    if not ends:
+        return {"status": "no_cards", "card_count": 0, "cut_count": 0, "segments": None,
+                "clips": len(clips), "pairs": [], "duration_s": None}
+    return {**pair_segments(ends[:-1], ends[-1], clips), "card_count": len(ends)}
+
+
+def detect_end_cards(video, ffmpeg, ref, timeout_s: float = DEFAULT_TIMEOUT_S, thr: float = CARD_THRESHOLD,
+                     fps: float = CARD_FPS) -> dict:
+    """
+    End-card runs for one video, scored against the reference crop ref (a 400x400 gray array).
+
+    status is "ok", "no_reference", "timeout" or "ffmpeg_failed". Samples are streamed, not stored, and
+    the series (time, score) is returned so a threshold can be re-checked without decoding again.
+    """
+    if ref is None:
+        return {"status": "no_reference", "duration_s": None, "series": [], "card_runs": []}
+    ref_std = standardize(ref)
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(video), "-map", "0:v:0",
+           "-vf", f"{CARD_CROP},fps={fps},format=gray", "-an", "-f", "rawvideo", "-"]
+    flags = (winproc.NO_WINDOW | _IDLE_PRIORITY_CLASS) if os.name == "nt" else 0
+    frame_bytes = CARD_SIZE * CARD_SIZE
+    series = []
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, creationflags=flags)
+        deadline = time.monotonic() + timeout_s
+        try:
+            i = 0
+            while True:
+                if time.monotonic() > deadline:
+                    proc.kill()
+                    proc.wait()
+                    return {"status": "timeout", "duration_s": None, "series": [], "card_runs": []}
+                buf = proc.stdout.read(frame_bytes)
+                if len(buf) < frame_bytes:
+                    break
+                score = card_correlation(np.frombuffer(buf, dtype=np.uint8), ref_std)
+                series.append((round(i / fps, 3), round(score, 3)))
+                i += 1
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        rc = proc.wait()
+        err.seek(0)
+        stderr = err.read().decode("utf-8", errors="replace")
+    if rc != 0:
+        return {"status": "ffmpeg_failed", "duration_s": None, "series": [], "card_runs": [],
+                "error": stderr[-500:]}
+    duration = parse_ffmpeg_output(stderr)["duration_s"]
+    return {"status": "ok", "duration_s": duration, "series": series, "card_runs": card_runs(series, thr)}
+
+
+def cards_as_cuts(det) -> dict:
+    """
+    Adapt an end-card detection to the cut shape build_record pairs: each card end but the last is a cut,
+    and the last card end is the duration. Failed detections pass through unchanged.
+    """
+    if det.get("status") != "ok":
+        return {"status": det.get("status"), "cut_times": [], "duration_s": None}
+    ends = [e for _, e in det["card_runs"]]
+    if not ends:
+        return {"status": "ok", "cut_times": [], "duration_s": None}
+    return {"status": "ok", "cut_times": ends[:-1], "duration_s": ends[-1]}
 
 
 def cuts_path(out_dir, stem) -> Path:
