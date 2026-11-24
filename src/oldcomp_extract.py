@@ -21,13 +21,16 @@ POST_S = 3.0
 _STEM_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_")
 
 
-def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime], character) -> list[dict]:
+def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime], character,
+                    matched_dt: dict | None = None) -> list[dict]:
     """
-    Rows {tier, start_s, end_s, clip_name, ffmpeg_args} for QUAD/PENTA/HEXA events, sorted by start_s.
+    Rows {tier, start_s, end_s, clip_name, ffmpeg_args, clock} for QUAD/PENTA/HEXA events, by start_s.
 
-    capture_dt_fn(stem, t_s) gives the archive datetime for source time t_s; it is called with the
-    window start, so clip names follow the window. ffmpeg_args are input-seek args ("-ss", "-t") for
-    the caller to place around its -i. Raises ValueError if two rows would share a clip name.
+    matched_dt maps an event ts (rounded to 3 dp) to the capture datetime at that stamp, taken from
+    a description match. Such rows get clock "description" and their window start is that datetime
+    shifted by the window offset. Every other row uses capture_dt_fn(stem, start_s) and is tagged
+    clock "standin". ffmpeg_args are input-seek args ("-ss", "-t") for the caller to place around its
+    -i. Raises ValueError if two rows would share a clip name.
     """
     rows = []
     for ev in sorted(events, key=lambda e: float(e["ts"])):
@@ -37,9 +40,14 @@ def plan_extraction(events, stem, capture_dt_fn: Callable[[str, float], datetime
         ts = float(ev["ts"])
         start_s = max(0.0, ts - PRE_S)
         end_s = ts + POST_S
-        clip_name = clip_names.standard_clip_name(character, capture_dt_fn(stem, start_s), tier)
+        stamp_dt = (matched_dt or {}).get(round(ts, 3))
+        if stamp_dt is not None:
+            start_dt, clock = stamp_dt + timedelta(seconds=start_s - ts), "description"
+        else:
+            start_dt, clock = capture_dt_fn(stem, start_s), "standin"
+        clip_name = clip_names.standard_clip_name(character, start_dt, tier)
         rows.append({"tier": tier, "start_s": round(start_s, 3), "end_s": round(end_s, 3),
-                     "clip_name": clip_name,
+                     "clip_name": clip_name, "clock": clock,
                      "ffmpeg_args": ["-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}"]})
     names = [r["clip_name"] for r in rows]
     dupes = sorted({n for n in names if names.count(n) > 1})
@@ -73,11 +81,25 @@ def stem_capture_dt(stem) -> Callable[[str, float], datetime]:
     return capture_dt
 
 
-def plan_for_stem(meta, stem, character) -> dict:
-    """Read one saved scan summary under meta and return its plan. Read-only."""
+def matched_capture_dt(matches) -> dict:
+    """{event ts rounded to 3 dp: datetime} for match rows that carry a capture datetime."""
+    out = {}
+    for m in (matches or {}).get("matched", []):
+        if m.get("capture_dt"):
+            out[round(float(m["event_ts"]), 3)] = datetime.fromisoformat(m["capture_dt"])
+    return out
+
+
+def plan_for_stem(meta, stem, character, matches=None) -> dict:
+    """
+    Read one saved scan summary under meta and return its plan. Read-only.
+
+    matches is an optional oldcomp_match.match_stem_full record. Its capture datetimes name the
+    rows they cover (clock "description"); every other row keeps the stand-in clock.
+    """
     summary = Path(meta) / "scan" / stem / "summary.json"
     data = json.loads(summary.read_text(encoding="utf-8"))
     events = data.get("events", [])
-    plan = plan_extraction(events, stem, stem_capture_dt(stem), character)
+    plan = plan_extraction(events, stem, stem_capture_dt(stem), character, matched_dt=matched_capture_dt(matches))
     return {"stem": stem, "character": character, "plan": plan,
             "manifest_only": manifest_only_events(events)}

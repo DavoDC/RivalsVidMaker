@@ -123,3 +123,44 @@ def test_plan_subcommand_prints_json_and_writes_nothing(tmp_path, capsys):
     assert out["plan"][0]["tier"] == "HEXA"
     assert out["manifest_only"] == [{"tier": "TRIPLE", "ts": 9.0}]
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_matched_event_uses_description_clock_and_is_tagged():
+    # Event at 100 s matched to a description capture time: window start = capture - 4 s.
+    matched = {100.0: datetime(2025, 5, 18, 9, 30, 0)}
+    plan = oldcomp_extract.plan_extraction([{"tier": "QUAD", "ts": 100.0}], STEM, _capture, "THOR",
+                                           matched_dt=matched)
+    assert plan[0]["clock"] == "description"
+    assert plan[0]["clip_name"] == "THOR_2025-05-18_09-29-56_QUAD.mp4"
+
+
+def test_unmatched_event_stays_standin_and_is_tagged():
+    matched = {999.0: datetime(2025, 5, 18, 9, 30, 0)}
+    plan = oldcomp_extract.plan_extraction([{"tier": "QUAD", "ts": 100.0}], STEM, _capture, "THOR",
+                                           matched_dt=matched)
+    assert plan[0]["clock"] == "standin"
+    assert plan[0]["clip_name"] == "THOR_2025-05-18_12-01-36_QUAD.mp4"
+
+
+def test_no_matched_dt_argument_keeps_old_behaviour_marked_standin():
+    plan = oldcomp_extract.plan_extraction([{"tier": "QUAD", "ts": 100.0}], STEM, _capture, "THOR")
+    assert plan[0]["clock"] == "standin"
+
+
+def test_plan_for_stem_takes_capture_from_match_rows(tmp_path):
+    meta = tmp_path / "OldCompilationsMeta"
+    _write_summary(meta, STEM, [{"tier": "QUAD", "ts": 100.0}, {"tier": "PENTA", "ts": 300.0}])
+    match = {"matched": [{"event_ts": 100.0, "tier": "QUAD", "capture_dt": "2025-05-18T09:30:00"}]}
+    out = oldcomp_extract.plan_for_stem(meta, STEM, "THOR", matches=match)
+    by_tier = {r["tier"]: r for r in out["plan"]}
+    assert by_tier["QUAD"]["clock"] == "description"
+    assert by_tier["QUAD"]["clip_name"] == "THOR_2025-05-18_09-29-56_QUAD.mp4"
+    assert by_tier["PENTA"]["clock"] == "standin"
+
+
+def test_match_row_with_null_capture_is_standin(tmp_path):
+    meta = tmp_path / "OldCompilationsMeta"
+    _write_summary(meta, STEM, [{"tier": "QUAD", "ts": 100.0}])
+    match = {"matched": [{"event_ts": 100.0, "tier": "QUAD", "capture_dt": None}]}
+    out = oldcomp_extract.plan_for_stem(meta, STEM, "THOR", matches=match)
+    assert out["plan"][0]["clock"] == "standin"

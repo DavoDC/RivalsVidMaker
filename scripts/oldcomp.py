@@ -11,6 +11,7 @@ import ko_detect  # noqa: E402
 import json  # noqa: E402
 import oldcomp_extract  # noqa: E402
 import oldcomp_guard  # noqa: E402
+import oldcomp_match  # noqa: E402
 import oldcomp_scan  # noqa: E402
 
 DEFAULT_ROOT = r"C:\Users\David\Videos\MarvelRivals\OldCompilations"
@@ -35,9 +36,26 @@ def main(argv=None) -> int:
     pl.add_argument("--stem", required=True)
     pl.add_argument("--character", required=True)
     pl.add_argument("--meta", default=DEFAULT_META)
+    pl.add_argument("--matches", help="match JSON from the match subcommand (read-only)")
+    mt = sub.add_parser("match", help="match local stems to descriptions and scan events (read-only inputs)")
+    mt.add_argument("--root", default=DEFAULT_ROOT)
+    mt.add_argument("--meta", default=DEFAULT_META)
+    mt.add_argument("--out", required=True, help="folder for <stem>.match.json; must be outside the meta folder")
+    mt.add_argument("--only", help="substring of the video stem")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
-        print(json.dumps(oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character), indent=1, ensure_ascii=False))
+        matches = json.loads(Path(a.matches).read_text(encoding="utf-8")) if a.matches else None
+        print(json.dumps(oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character, matches=matches),
+                         indent=1, ensure_ascii=False))
+        return 0
+    if a.cmd == "match":
+        stems = [s for s in oldcomp_match.local_stems(a.root) if not a.only or a.only in s]
+        rows = oldcomp_match.match_all(a.meta, stems, oldcomp_match.load_channel_index(a.meta),
+                                       oldcomp_match.load_source_ids(a.meta), a.out)
+        print(f"{'stem':60} {'id':4} {'matched':>7} {'unm_ev':>6} {'unm_desc':>8} status")
+        for r in rows:
+            print(f"{r['stem'][:60]:60} {'y' if r['youtube_id'] else 'n':4} {len(r['matched']):>7} "
+                  f"{len(r['unmatched_events']):>6} {len(r['unmatched_description_entries']):>8} {r['status']}")
         return 0
     run_log = None
     if not a.dry_run:
