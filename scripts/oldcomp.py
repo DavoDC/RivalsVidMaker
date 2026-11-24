@@ -51,6 +51,7 @@ def main(argv=None) -> int:
     cu.add_argument("--only", help="substring of the video stem")
     cu.add_argument("--timeout", type=int, default=oldcomp_cuts.DEFAULT_TIMEOUT_S, help="seconds per video")
     cu.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
+    cu.add_argument("--card-ref", required=True, help="reference Thor hammer end card crop (image, 400x400 crop of the card)")
     ex = sub.add_parser("extract", help="cut planned QUAD+ clips for one stem into a staging folder")
     ex.add_argument("--stem", required=True)
     ex.add_argument("--character", required=True)
@@ -90,10 +91,15 @@ def main(argv=None) -> int:
         index = oldcomp_match.load_channel_index(a.meta)
         stems = [s for s in oldcomp_match.local_stems(a.root) if not a.only or a.only in s]
         print(f"{'stem':60} {'cuts':>4} {'clips':>5} {'paired':>6} status")
+        import cv2
+        ref = cv2.imread(a.card_ref, cv2.IMREAD_GRAYSCALE)
+        if ref is None:
+            raise SystemExit(f"cannot read --card-ref {a.card_ref}")
+        detector = lambda v, f, timeout_s: oldcomp_cuts.cards_as_cuts(oldcomp_cuts.detect_end_cards(v, f, ref, timeout_s=timeout_s))
         for stem in stems:
             yid = oldcomp_match.match_youtube_id(stem, index)["youtube_id"]
             video = Path(a.root) / (stem + ".mp4")
-            rec = oldcomp_cuts.build_record(a.meta, stem, yid, a.ffmpeg or cfg.ffmpeg, video, timeout_s=a.timeout)
+            rec = oldcomp_cuts.build_record(a.meta, stem, yid, a.ffmpeg or cfg.ffmpeg, video, timeout_s=a.timeout, detector=detector)
             oldcomp_cuts.cuts_path(a.out, stem).write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str),
                                                            encoding="utf-8")
             print(f"{stem[:60]:60} {str(rec['cut_count']):>4} {str(rec['clip_entries']):>5} "
