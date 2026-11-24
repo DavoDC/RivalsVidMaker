@@ -8,6 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import ko_detect  # noqa: E402
+import json  # noqa: E402
+import oldcomp_extract  # noqa: E402
 import oldcomp_guard  # noqa: E402
 import oldcomp_scan  # noqa: E402
 
@@ -29,7 +31,14 @@ def main(argv=None) -> int:
     sc.add_argument("--max-videos", type=int)
     sc.add_argument("--order", default="shortest-first", choices=["shortest-first"])
     sc.add_argument("--dry-run", action="store_true")
+    pl = sub.add_parser("plan", help="print the extraction plan for one stem as JSON (read-only)")
+    pl.add_argument("--stem", required=True)
+    pl.add_argument("--character", required=True)
+    pl.add_argument("--meta", default=DEFAULT_META)
     a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        print(json.dumps(oldcomp_extract.plan_for_stem(a.meta, a.stem, a.character), indent=1, ensure_ascii=False))
+        return 0
     run_log = None
     if not a.dry_run:
         log_path = Path(a.meta) / "_scan_run.log"
