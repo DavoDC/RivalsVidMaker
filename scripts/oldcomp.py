@@ -97,6 +97,7 @@ def main(argv=None) -> int:
     gt.add_argument("--root", default=DEFAULT_ROOT)
     gt.add_argument("--meta", default=DEFAULT_META)
     gt.add_argument("--staging", required=True, help="staging folder holding the extract manifests")
+    gt.add_argument("--archive", help="ClipArchive folder, walked recursively (default: archive_path from config)")
     ra = sub.add_parser("run-all", help="rescan, whole-chain extract of every video, then gate (--dry-run prints the stages)")
     ra.add_argument("--root", default=DEFAULT_ROOT)
     ra.add_argument("--meta", default=DEFAULT_META)
@@ -114,7 +115,10 @@ def main(argv=None) -> int:
         print(f"fingerprint: {len(res['added'])} added, {len(res['kept'])} kept (existing entries never overwritten)")
         return 0
     if a.cmd == "gate":
-        print(oldcomp_gate.format_report(oldcomp_gate.gate_all(a.root, a.meta, a.staging, ko_detect.SCANNER_VERSION)), end="")
+        cfg = config.load(Path(__file__).resolve().parent.parent / "config" / "config.json")
+        archive = a.archive or cfg.archive_path
+        print(oldcomp_gate.format_report(oldcomp_gate.gate_all(a.root, a.meta, a.staging, ko_detect.SCANNER_VERSION,
+                                                               archive=archive)), end="")
         return 0
     if a.cmd == "extract":
         cfg = config.load(Path(__file__).resolve().parent.parent / "config" / "config.json")

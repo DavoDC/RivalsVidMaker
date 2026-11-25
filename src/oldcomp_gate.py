@@ -16,20 +16,27 @@ Checks run (plan 4.6, as far as saved data exists):
                contains the event ts and whose tier is at least the event tier (a chain clip covers
                its build-up). Covering clips' files exist, sha256 matches; a STANDIN clock
                is accepted as OK. Manifests without windows fail with a re-extract reason.
-Not checked yet (no saved data): segmentation count, description timestamp validation, manual review.
+With archive= (the ClipArchive folder, walked recursively), every clip in the staging manifest must be in the
+archive: same file name, or a file for the same character and tier whose capture time is within
+CAPTURE_TOL_S. Staged only is not enough for SAFE.
+Not checked yet (no saved data): segmentation count, manual review.
 SAFE therefore means "the checks above pass", not the whole plan.
 """
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 
 import oldcomp_extract
 import oldcomp_fingerprint
 
 END_LINE = "Report only. Nothing deleted. Deletion needs David's explicit approval in a later message."
-NOT_CHECKED = "segmentation count, description validation, manual review"
+NOT_CHECKED = "segmentation count, manual review"
 DURATION_TOL_S = 1.0
 COVERAGE_TOL_S = 0.5
+CAPTURE_TOL_S = 15.0
+_ARCHIVE_NAME_RE = re.compile(r"^(.+?)_(\d{4}-\d\d-\d\d)_(\d\d-\d\d-\d\d)_(\w+)\.mp4$")
 
 
 def _json(path):
@@ -133,7 +140,47 @@ def _check_scan(meta, stem, summary, version, size, reasons):
             reasons.append(f"scan coverage ends at {end:.1f}s of {dur:.1f}s")
 
 
-def _check_extraction(staging, stem, summary, reasons):
+def _parse_clip(name):
+    """(character, capture datetime, tier) of an archive-style clip name; None if it does not parse."""
+    if name.startswith(oldcomp_extract.STANDIN_PREFIX):
+        name = name[len(oldcomp_extract.STANDIN_PREFIX):]
+    m = _ARCHIVE_NAME_RE.match(name)
+    if not m:
+        return None
+    try:
+        dt = datetime.strptime(f"{m[2]}_{m[3]}", "%Y-%m-%d_%H-%M-%S")
+    except ValueError:
+        return None
+    return re.sub(r"\s+", "_", m[1].strip()).casefold(), dt, m[4].upper()
+
+
+def _archive_index(archive) -> dict:
+    """Every file name under archive (recursive) plus the parsed clip names. Read-only; never raises."""
+    idx = {"names": set(), "clips": [], "error": None}
+    try:
+        for p in Path(archive).rglob("*"):
+            if p.is_file():
+                idx["names"].add(p.name.casefold())
+                parsed = _parse_clip(p.name)
+                if parsed:
+                    idx["clips"].append(parsed)
+    except OSError as e:
+        idx["error"] = f"archive unreadable: {type(e).__name__}: {e}"
+    return idx
+
+
+def _in_archive(clip_name, idx) -> bool:
+    if clip_name.casefold() in idx["names"]:
+        return True
+    parsed = _parse_clip(clip_name)
+    if parsed is None:
+        return False
+    char, dt, tier = parsed
+    return any(c == char and t == tier and abs((d - dt).total_seconds()) <= CAPTURE_TOL_S
+               for c, d, t in idx["clips"])
+
+
+def _check_extraction(staging, stem, summary, reasons, archive=None):
     events = [e for e in (summary or {}).get("events", []) if str(e["tier"]).upper() in oldcomp_extract.EXTRACT_TIERS]
     if not events:
         return
@@ -145,6 +192,13 @@ def _check_extraction(staging, stem, summary, reasons):
     windowed = [c for c in clips if c.get("start_s") is not None and c.get("end_s") is not None]
     if len(windowed) < len(clips):
         reasons.append("manifest has no clip windows (old manifest): re-extract to record start_s and end_s")
+    if archive is not None:
+        if archive["error"]:
+            reasons.append(archive["error"])
+        else:
+            for c in clips:
+                if not _in_archive(c["clip_name"], archive):
+                    reasons.append(f"clip not in archive: {c['staged_name']}")
     for e in events:
         ts = float(e["ts"])
         tier = str(e["tier"]).upper()
@@ -168,7 +222,12 @@ def _rank(tier) -> int:
     return oldcomp_extract.EXTRACT_TIERS.index(t) if t in oldcomp_extract.EXTRACT_TIERS else -1
 
 
-def gate_stem(video, meta, staging, version, src) -> dict:
+def gate_stem(video, meta, staging, version, src, archive=None) -> dict:
+    """One row for one video. archive is the ClipArchive folder path (None skips the archive check)."""
+    return _gate_stem(video, meta, staging, version, src, None if archive is None else _archive_index(archive))
+
+
+def _gate_stem(video, meta, staging, version, src, archive) -> dict:
     stem = Path(video).stem
     reasons: list[str] = []
     try:
@@ -185,7 +244,7 @@ def gate_stem(video, meta, staging, version, src) -> dict:
             _check_fingerprint(Path(video), meta, stem, reasons)
         if summary is not None:
             _check_scan(meta, stem, summary, version, size, reasons)
-            _check_extraction(staging, stem, summary, reasons)
+            _check_extraction(staging, stem, summary, reasons, archive)
         elif "scan summary unreadable" not in reasons:
             reasons.append("no scan summary")
     except Exception as e:  # noqa: BLE001 - the gate must always produce a row
@@ -193,11 +252,12 @@ def gate_stem(video, meta, staging, version, src) -> dict:
     return {"stem": stem, "verdict": "NOT SAFE" if reasons else "SAFE", "reasons": reasons}
 
 
-def gate_all(root, meta, staging, version) -> list[dict]:
-    """One row per .mp4 directly in root, sorted by name. Read-only."""
+def gate_all(root, meta, staging, version, archive=None) -> list[dict]:
+    """One row per .mp4 directly in root, sorted by name. Read-only. The archive index is built once here."""
     src = _source_rows(meta)
+    index = None if archive is None else _archive_index(archive)
     videos = sorted(p for p in Path(root).iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
-    return [gate_stem(v, meta, staging, version, src.get(v.stem)) for v in videos]
+    return [_gate_stem(v, meta, staging, version, src.get(v.stem), index) for v in videos]
 
 
 def format_report(rows) -> str:

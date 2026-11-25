@@ -3,7 +3,8 @@
 import hashlib
 import importlib.util
 import json
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import os
@@ -172,7 +173,10 @@ def test_gate_subcommand_exits_zero_and_prints_table(tmp_path, capsys):
     spec = importlib.util.spec_from_file_location("oldcomp_cli", REPO / "scripts" / "oldcomp.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    rc = mod.main(["gate", "--root", str(t[0]), "--meta", str(t[1]), "--staging", str(t[2])])
+    empty_archive = tmp_path / "ClipArchive"
+    empty_archive.mkdir()
+    rc = mod.main(["gate", "--root", str(t[0]), "--meta", str(t[1]), "--staging", str(t[2]),
+                   "--archive", str(empty_archive)])
     out = capsys.readouterr().out
     assert rc == 0 and "NOT SAFE" in out and out.rstrip().endswith(END_LINE)
 
@@ -314,3 +318,71 @@ def test_hash_helper_matches_hashlib(tmp_path):
     p = tmp_path / "f"
     p.write_bytes(b"abc")
     assert oldcomp_extract.sha256_file(p) == hashlib.sha256(b"abc").hexdigest()
+
+
+def _clip_name(t):
+    return json.loads(oldcomp_extract.manifest_path(t[2], STEM).read_text(encoding="utf-8"))["clips"][0]["clip_name"]
+
+
+def _shift(name, secs):
+    m = re.match(r"^(.+?)_(\d{4}-\d\d-\d\d)_(\d\d-\d\d-\d\d)_(\w+)\.mp4$", name)
+    dt = datetime.strptime(f"{m[2]}_{m[3]}", "%Y-%m-%d_%H-%M-%S") + timedelta(seconds=secs)
+    return f"{m[1]}_{dt:%Y-%m-%d_%H-%M-%S}_{m[4]}.mp4"
+
+
+def _archive_with(tmp_path, names):
+    arch = tmp_path / "ClipArchive"
+    for n in names:  # nested on purpose: the archive index walks the whole folder
+        p = arch / "THOR" / "2026" / n
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"a")
+    return arch
+
+
+def _archive_gate(t, arch):
+    return oldcomp_gate.gate_all(t[0], t[1], t[2], VER, archive=arch)[0]
+
+
+def test_exact_name_in_archive_is_safe(tmp_path):
+    t = _tree(tmp_path)
+    r = _archive_gate(t, _archive_with(tmp_path, [_clip_name(t)]))
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_near_duplicate_within_15s_same_tier_is_safe(tmp_path):
+    t = _tree(tmp_path)
+    r = _archive_gate(t, _archive_with(tmp_path, [_shift(_clip_name(t), 2)]))
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_same_tier_16s_away_is_not_in_archive(tmp_path):
+    t = _tree(tmp_path)
+    name = _clip_name(t)
+    r = _archive_gate(t, _archive_with(tmp_path, [_shift(name, 16)]))
+    assert r["verdict"] == "NOT SAFE" and f"clip not in archive: {name}" in r["reasons"]
+
+
+def test_same_time_other_tier_is_not_in_archive(tmp_path):
+    t = _tree(tmp_path)
+    name = _clip_name(t)
+    r = _archive_gate(t, _archive_with(tmp_path, [name.replace("_QUAD.mp4", "_PENTA.mp4")]))
+    assert r["verdict"] == "NOT SAFE" and f"clip not in archive: {name}" in r["reasons"]
+
+
+def test_missing_clip_gives_reason_and_not_safe(tmp_path):
+    t = _tree(tmp_path)
+    name = _clip_name(t)
+    r = _archive_gate(t, _archive_with(tmp_path, []))
+    assert r["verdict"] == "NOT SAFE" and f"clip not in archive: {name}" in r["reasons"]
+
+
+def test_archive_none_keeps_old_behaviour(tmp_path):
+    t = _tree(tmp_path)
+    r = oldcomp_gate.gate_all(t[0], t[1], t[2], VER, archive=None)[0]
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_report_names_the_checks_not_run(tmp_path):
+    text = oldcomp_gate.format_report(oldcomp_gate.gate_all(*_tree(tmp_path), VER))
+    assert "Not checked: segmentation count, manual review." in text
+    assert "description validation" not in text
