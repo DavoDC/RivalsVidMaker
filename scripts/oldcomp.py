@@ -168,23 +168,24 @@ def main(argv=None) -> int:
         if run_log:
             run_log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {m}\n")
 
-    try:
-        res = oldcomp_scan.scan_all(
-            root=a.root, meta=a.meta, state_path=a.state, only=a.only, max_videos=a.max_videos,
-            dry_run=a.dry_run, version=ko_detect.SCANNER_VERSION, duration_fn=ko_detect.get_duration,
-            scan_fn=lambda p, checkpoint_dir: ko_detect.scan_video(p, checkpoint_dir=checkpoint_dir),
-            log=emit)
-    except oldcomp_scan.ScanLocked as e:
-        emit(str(e))
-        return 2
+    try:  # run_log stays open until after the final emit (BL-158)
+        try:
+            res = oldcomp_scan.scan_all(
+                root=a.root, meta=a.meta, state_path=a.state, only=a.only, max_videos=a.max_videos,
+                dry_run=a.dry_run, version=ko_detect.SCANNER_VERSION, duration_fn=ko_detect.get_duration,
+                scan_fn=lambda p, checkpoint_dir: ko_detect.scan_video(p, checkpoint_dir=checkpoint_dir),
+                log=emit)
+        except oldcomp_scan.ScanLocked as e:
+            emit(str(e))
+            return 2
+        if a.dry_run:
+            for r in res["plan"]:
+                print(f"{r['duration'] / 60:8.1f} min  {r['stem']}")
+        emit(f"done: scanned={res['scanned']} skipped={res['skipped']} failed={res['failed']}")
+        return 1 if res["failed"] else 0
     finally:
         if run_log:
             run_log.close()
-    if a.dry_run:
-        for r in res["plan"]:
-            print(f"{r['duration'] / 60:8.1f} min  {r['stem']}")
-    emit(f"done: scanned={res['scanned']} skipped={res['skipped']} failed={res['failed']}")
-    return 1 if res["failed"] else 0
 
 
 if __name__ == "__main__":

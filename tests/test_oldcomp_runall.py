@@ -42,6 +42,29 @@ def test_run_all_order_and_skips_stems_without_character():
     assert rows["gate"] == ["row"]
 
 
+def test_cli_scan_success_exits_0_and_writes_done_line(tmp_path, capsys, monkeypatch):
+    # BL-158: the final "done:" emit ran after run_log was closed -> ValueError, exit 1.
+    # scan_all is stubbed (monkeypatch restores it) so no video is scanned; only the CLI log/exit path runs.
+    root = tmp_path / "OldCompilations"
+    root.mkdir()
+    meta = tmp_path / "m"
+    spec = importlib.util.spec_from_file_location("oldcomp_cli_scan", REPO / "scripts" / "oldcomp.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def fake_scan_all(**kw):
+        kw["log"]("scanning stub")
+        return {"scanned": 0, "skipped": 0, "failed": 0, "plan": []}
+
+    monkeypatch.setattr(mod.oldcomp_scan, "scan_all", fake_scan_all)
+    rc = mod.main(["scan", "--root", str(root), "--meta", str(meta), "--state", str(tmp_path / "s.json")])
+    assert rc == 0
+    log_text = (meta / "_scan_run.log").read_text(encoding="utf-8")
+    assert "scanning stub" in log_text
+    assert log_text.rstrip().endswith("done: scanned=0 skipped=0 failed=0")
+    assert "done: scanned=0 skipped=0 failed=0" in capsys.readouterr().out
+
+
 def test_cli_run_all_dry_run_prints_three_stages(tmp_path, capsys):
     root = tmp_path / "OldCompilations"
     root.mkdir()
