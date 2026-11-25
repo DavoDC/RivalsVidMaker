@@ -8,24 +8,26 @@ crash while checking one video becomes a NOT SAFE reason). It only reports; dele
 Checks run (plan 4.6, as far as saved data exists):
   1 metadata   source.json youtube_id, channel/<id>/description.txt and <id>.info.json present
   2 identity   current file size equals source.json bytes and every scan chunk's source_bytes;
-               scan duration within DURATION_TOL_S of source.json
+               scan duration within DURATION_TOL_S of source.json; head and tail sha256 and mtime
+               match the source_fingerprint.json baseline (no baseline entry is NOT SAFE)
   3 scan       summary scanner_version is the current one, chunks 0..n-1 all present with that
                version, frames contiguous, coverage reaches the duration
   6 extraction every QUAD/PENTA/HEXA event is covered by a manifest clip whose [start_s, end_s] window
                contains the event ts and whose tier is at least the event tier (a chain clip covers
                its build-up). Covering clips' files exist, sha256 matches; a STANDIN clock
                is accepted as OK. Manifests without windows fail with a re-extract reason.
-Not checked yet (no saved data): head/tail hash and mtime of the source, segmentation count, description
-timestamp validation, manual review. SAFE therefore means "the checks above pass", not the whole plan.
+Not checked yet (no saved data): segmentation count, description timestamp validation, manual review.
+SAFE therefore means "the checks above pass", not the whole plan.
 """
 
 import json
 from pathlib import Path
 
 import oldcomp_extract
+import oldcomp_fingerprint
 
 END_LINE = "Report only. Nothing deleted. Deletion needs David's explicit approval in a later message."
-NOT_CHECKED = "head/tail hash and mtime of source, segmentation count, description validation, manual review"
+NOT_CHECKED = "segmentation count, description validation, manual review"
 DURATION_TOL_S = 1.0
 COVERAGE_TOL_S = 0.5
 
@@ -67,6 +69,22 @@ def _check_identity(video, src, summary, reasons) -> int | None:
     if dur is not None and src.get("duration_s") is not None and abs(dur - src["duration_s"]) > DURATION_TOL_S:
         reasons.append(f"scan duration differs from source.json ({dur} != {src['duration_s']})")
     return size
+
+
+def _check_fingerprint(video, meta, stem, reasons):
+    """Head/tail hash and mtime against the saved baseline. Read-only; no entry means NOT SAFE."""
+    base = oldcomp_fingerprint.load_baseline(meta)
+    entry = (base or {}).get("videos", {}).get(stem) if base else None
+    if not isinstance(entry, dict):
+        reasons.append("no source fingerprint baseline")
+        return
+    now = oldcomp_fingerprint.fingerprint(video, chunk=base.get("chunk_bytes"))
+    if now["head_sha256"] != entry.get("head_sha256"):
+        reasons.append("source head hash differs")
+    if now["tail_sha256"] != entry.get("tail_sha256"):
+        reasons.append("source tail hash differs")
+    if now["mtime_ns"] != entry.get("mtime_ns"):
+        reasons.append("source mtime differs")
 
 
 def _check_scan(meta, stem, summary, version, size, reasons):
@@ -163,6 +181,8 @@ def gate_stem(video, meta, staging, version, src) -> dict:
             summary = None
         _check_metadata(meta, src, reasons)
         size = _check_identity(Path(video), src, summary, reasons)
+        if size is not None:
+            _check_fingerprint(Path(video), meta, stem, reasons)
         if summary is not None:
             _check_scan(meta, stem, summary, version, size, reasons)
             _check_extraction(staging, stem, summary, reasons)

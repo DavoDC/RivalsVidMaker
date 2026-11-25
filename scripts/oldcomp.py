@@ -11,6 +11,7 @@ import ko_detect  # noqa: E402
 import json  # noqa: E402
 import config  # noqa: E402
 import oldcomp_extract  # noqa: E402
+import oldcomp_fingerprint  # noqa: E402
 import oldcomp_gate  # noqa: E402
 import oldcomp_guard  # noqa: E402
 import oldcomp_cuts  # noqa: E402
@@ -89,6 +90,9 @@ def main(argv=None) -> int:
     ex.add_argument("--out", required=True, help="staging folder; refused inside OldCompilations, its Meta or the archive")
     ex.add_argument("--matches", help="match JSON from the match subcommand")
     ex.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
+    fp = sub.add_parser("fingerprint", help="save head/tail hash and mtime baseline for new local videos (never overwrites)")
+    fp.add_argument("--root", default=DEFAULT_ROOT)
+    fp.add_argument("--meta", default=DEFAULT_META)
     gt = sub.add_parser("gate", help="read-only delete-safety report for every local video; always exits 0")
     gt.add_argument("--root", default=DEFAULT_ROOT)
     gt.add_argument("--meta", default=DEFAULT_META)
@@ -103,6 +107,12 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "run-all":
         return _run_all(a)
+    if a.cmd == "fingerprint":
+        res = oldcomp_fingerprint.record_all(a.root, a.meta)
+        for s in res["added"]:
+            print(f"baseline added: {s}")
+        print(f"fingerprint: {len(res['added'])} added, {len(res['kept'])} kept (existing entries never overwritten)")
+        return 0
     if a.cmd == "gate":
         print(oldcomp_gate.format_report(oldcomp_gate.gate_all(a.root, a.meta, a.staging, ko_detect.SCANNER_VERSION)), end="")
         return 0

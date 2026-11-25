@@ -6,7 +6,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import os
+
 import oldcomp_extract
+import oldcomp_fingerprint
 import oldcomp_gate
 
 REPO = Path(__file__).resolve().parent.parent
@@ -42,6 +45,7 @@ def _tree(tmp_path, *, events=None, clock="description", duration=120.0, size=10
         Path(cmd[-1]).write_bytes(b"clip" + cmd[cmd.index("-ss") + 1].encode())
         return 0
     oldcomp_extract.extract_stem(str(root / (STEM + ".mp4")), STEM, "THOR", plan, staging, "ffmpeg", [], run=run)
+    oldcomp_fingerprint.record_all(root, meta)
     return root, meta, staging
 
 
@@ -250,6 +254,60 @@ def test_real_coverage_shortfall_with_current_chunks_still_fails(tmp_path):
     r = _gate(t)
     assert r["verdict"] == "NOT SAFE"
     assert any("coverage ends" in x for x in r["reasons"])
+
+
+def _rebaseline(t, chunk):
+    (t[1] / "source_fingerprint.json").unlink()
+    oldcomp_fingerprint.record_all(t[0], t[1], chunk_bytes=chunk)
+
+
+def test_intact_source_has_no_fingerprint_reason(tmp_path):
+    t = _tree(tmp_path)
+    assert _gate(t)["reasons"] == []
+
+
+def test_changed_head_byte_is_reported_as_head_only(tmp_path):
+    t = _tree(tmp_path)
+    _rebaseline(t, 16)
+    src = t[0] / (STEM + ".mp4")
+    src.write_bytes(b"y" + src.read_bytes()[1:])
+    reasons = _gate(t)["reasons"]
+    assert "source head hash differs" in reasons
+    assert "source tail hash differs" not in reasons
+
+
+def test_changed_tail_byte_is_reported_as_tail_only(tmp_path):
+    t = _tree(tmp_path)
+    _rebaseline(t, 16)
+    src = t[0] / (STEM + ".mp4")
+    src.write_bytes(src.read_bytes()[:-1] + b"y")
+    reasons = _gate(t)["reasons"]
+    assert "source tail hash differs" in reasons
+    assert "source head hash differs" not in reasons
+
+
+def test_changed_mtime_alone_is_reported(tmp_path):
+    t = _tree(tmp_path)
+    src = t[0] / (STEM + ".mp4")
+    st = src.stat()
+    os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    assert _gate(t)["reasons"] == ["source mtime differs"]
+
+
+def test_missing_fingerprint_file_is_not_safe(tmp_path):
+    t = _tree(tmp_path)
+    (t[1] / "source_fingerprint.json").unlink()
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE" and r["reasons"] == ["no source fingerprint baseline"]
+
+
+def test_stem_without_fingerprint_entry_is_not_safe(tmp_path):
+    t = _tree(tmp_path)
+    p = t[1] / "source_fingerprint.json"
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["videos"] = {}
+    p.write_text(json.dumps(data), encoding="utf-8")
+    assert "no source fingerprint baseline" in _gate(t)["reasons"]
 
 
 def test_hash_helper_matches_hashlib(tmp_path):
