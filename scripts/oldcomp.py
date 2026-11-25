@@ -15,10 +15,37 @@ import oldcomp_gate  # noqa: E402
 import oldcomp_guard  # noqa: E402
 import oldcomp_cuts  # noqa: E402
 import oldcomp_match  # noqa: E402
+import oldcomp_runall  # noqa: E402
 import oldcomp_scan  # noqa: E402
 
+DEFAULT_STAGING = r"C:\Users\David\Videos\MarvelRivals\OldCompilationsStaging"
 DEFAULT_ROOT = r"C:\Users\David\Videos\MarvelRivals\OldCompilations"
 DEFAULT_META = r"C:\Users\David\Videos\MarvelRivals\OldCompilationsMeta"
+
+
+def _run_all(a) -> int:
+    version = ko_detect.SCANNER_VERSION
+    scan = lambda dry: oldcomp_scan.scan_all(
+        root=a.root, meta=a.meta, state_path=a.state, dry_run=dry, version=version,
+        duration_fn=ko_detect.get_duration,
+        scan_fn=lambda p, checkpoint_dir: ko_detect.scan_video(p, checkpoint_dir=checkpoint_dir), log=print)
+    if a.dry_run:
+        print(oldcomp_runall.format_dry_run(oldcomp_runall.stages(scan(True)["plan"], version)), end="")
+        return 0
+    cfg = config.load(Path(__file__).resolve().parent.parent / "config" / "config.json")
+    stems = [v.stem for v in oldcomp_scan.list_videos(a.root)]
+    out = oldcomp_runall.run_all(
+        stems,
+        rescan=lambda: scan(False),
+        extract=lambda stem, ch: oldcomp_extract.extract_stem(
+            Path(a.root) / (stem + ".mp4"), stem, ch,
+            oldcomp_extract.plan_for_stem(a.meta, stem, ch)["plan"], a.staging,
+            a.ffmpeg or cfg.ffmpeg, [a.root, a.meta, cfg.archive_path]),
+        gate=lambda: oldcomp_gate.gate_all(a.root, a.meta, a.staging, version))
+    for s in out["skipped_no_character"]:
+        print(f"skipped (no known hero in stem): {s}")
+    print(oldcomp_gate.format_report(out["gate"]), end="")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -66,7 +93,16 @@ def main(argv=None) -> int:
     gt.add_argument("--root", default=DEFAULT_ROOT)
     gt.add_argument("--meta", default=DEFAULT_META)
     gt.add_argument("--staging", required=True, help="staging folder holding the extract manifests")
+    ra = sub.add_parser("run-all", help="rescan, whole-chain extract of every video, then gate (--dry-run prints the stages)")
+    ra.add_argument("--root", default=DEFAULT_ROOT)
+    ra.add_argument("--meta", default=DEFAULT_META)
+    ra.add_argument("--state", required=True, help="path to the run state JSON")
+    ra.add_argument("--staging", default=DEFAULT_STAGING, help="staging folder for clips; refused inside OldCompilations or its Meta")
+    ra.add_argument("--ffmpeg", help="ffmpeg executable (default: from config)")
+    ra.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "run-all":
+        return _run_all(a)
     if a.cmd == "gate":
         print(oldcomp_gate.format_report(oldcomp_gate.gate_all(a.root, a.meta, a.staging, ko_detect.SCANNER_VERSION)), end="")
         return 0

@@ -13,8 +13,8 @@ Checks run (plan 4.6, as far as saved data exists):
                version, frames contiguous, coverage reaches the duration
   6 extraction every QUAD/PENTA/HEXA event is covered by a manifest clip whose [start_s, end_s] window
                contains the event ts and whose tier is at least the event tier (a chain clip covers
-               its build-up). Covering clips' files exist, sha256 matches, and clock is "description"
-               (a stand-in clock is never SAFE). Manifests without windows fail with a re-extract reason.
+               its build-up). Covering clips' files exist, sha256 matches; a STANDIN clock
+               is accepted as OK. Manifests without windows fail with a re-extract reason.
 Not checked yet (no saved data): head/tail hash and mtime of the source, segmentation count, description
 timestamp validation, manual review. SAFE therefore means "the checks above pass", not the whole plan.
 """
@@ -122,7 +122,6 @@ def _check_extraction(staging, stem, summary, reasons):
     windowed = [c for c in clips if c.get("start_s") is not None and c.get("end_s") is not None]
     if len(windowed) < len(clips):
         reasons.append("manifest has no clip windows (old manifest): re-extract to record start_s and end_s")
-    standin = False
     for e in events:
         ts = float(e["ts"])
         tier = str(e["tier"]).upper()
@@ -137,10 +136,7 @@ def _check_extraction(staging, stem, summary, reasons):
                 reasons.append(f"staged file missing: {c['staged_name']}")
             elif oldcomp_extract.sha256_file(f) != c["sha256"]:
                 reasons.append(f"sha256 mismatch: {c['staged_name']}")
-            if c.get("clock") != "description":
-                standin = True
-    if standin:
-        reasons.append("standin clock")
+            # A STANDIN clock (name carries STANDIN_) is accepted: David chose to archive on the stand-in clock.
 
 
 def _rank(tier) -> int:

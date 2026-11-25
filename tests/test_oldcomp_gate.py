@@ -54,9 +54,16 @@ def test_complete_description_clock_video_is_safe(tmp_path):
     assert r["verdict"] == "SAFE" and r["reasons"] == []
 
 
-def test_standin_clock_is_not_safe(tmp_path):
+def test_standin_clock_is_ok(tmp_path):
     r = _gate(_tree(tmp_path, clock="standin"))
-    assert r["verdict"] == "NOT SAFE" and "standin clock" in r["reasons"]
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_standin_clip_still_needs_its_file(tmp_path):
+    t = _tree(tmp_path, clock="standin")
+    next(t[2].glob("STANDIN_*.mp4")).unlink()
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE" and any("staged file missing" in x for x in r["reasons"])
 
 
 def test_manifest_missing_an_event_is_not_extracted(tmp_path):
@@ -157,6 +164,7 @@ def test_report_ends_with_report_only_line_and_gate_writes_nothing(tmp_path):
 
 def test_gate_subcommand_exits_zero_and_prints_table(tmp_path, capsys):
     t = _tree(tmp_path, clock="standin")
+    next(t[2].glob("STANDIN_*.mp4")).unlink()
     spec = importlib.util.spec_from_file_location("oldcomp_cli", REPO / "scripts" / "oldcomp.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
