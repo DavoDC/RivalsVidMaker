@@ -86,7 +86,12 @@ def _check_scan(meta, stem, summary, version, size, reasons):
     if not chunks:
         reasons.append("no scan chunks")
         return
-    n = max(chunks) + 1
+    # Orphans: chunks above the highest current-version index are leftovers of an older scan (a re-scan
+    # with fewer or different chunks leaves them behind). They are ignored. Chunks below that index are not.
+    current = [i for i, c in chunks.items() if c.get("scanner_version") == version]
+    hi = max(current) if current else max(chunks)
+    chunks = {i: c for i, c in chunks.items() if i <= hi}
+    n = hi + 1
     missing = [i for i in range(n) if i not in chunks]
     if missing:
         reasons.append(f"scan chunk gap: missing {missing[:5]}")

@@ -214,6 +214,44 @@ def test_old_manifest_without_windows_fails_clearly(tmp_path):
     assert any("no clip windows" in x and "re-extract" in x for x in r["reasons"])
 
 
+def _write_chunk(meta, idx, version, n_scores=900, first_idx=None, fps=15, size=1000):
+    sd = meta / "scan" / STEM
+    body = {"scanner_version": version, "chunk": idx, "first_idx": idx * 900 if first_idx is None else first_idx,
+            "fps": fps, "scores": [0] * n_scores, "source_bytes": size}
+    (sd / f"chunk_{idx:04d}.json").write_text(json.dumps(body), encoding="utf-8")
+
+
+def test_orphan_old_version_chunks_after_current_ones_are_ignored(tmp_path):
+    # Re-scan wrote chunks 0..2 at the current version; stale long-scan-2 chunks 3..4 were left behind.
+    t = _tree(tmp_path, duration=180.0)
+    _write_chunk(t[1], 3, "long-scan-2", first_idx=99999, fps=10)
+    _write_chunk(t[1], 4, "long-scan-2", first_idx=1, fps=10)
+    r = _gate(t)
+    assert r["verdict"] == "SAFE" and r["reasons"] == []
+
+
+def test_bad_version_or_unreadable_chunk_below_highest_current_still_fails(tmp_path):
+    for label, content in [("stale", None), ("unreadable", "not json")]:
+        t = _tree(tmp_path / label, duration=180.0)
+        _write_chunk(t[1], 3, "long-scan-2", first_idx=99999, fps=10)
+        chunk = t[1] / "scan" / STEM / "chunk_0001.json"
+        if content is None:
+            _write_chunk(t[1], 1, "long-scan-2")
+        else:
+            chunk.write_text(content, encoding="utf-8")
+        r = _gate(t)
+        assert r["verdict"] == "NOT SAFE", label
+        assert any("scanner_version wrong or chunk unreadable in chunks [1]" in x for x in r["reasons"]), label
+
+
+def test_real_coverage_shortfall_with_current_chunks_still_fails(tmp_path):
+    t = _tree(tmp_path, duration=180.0)
+    _write_chunk(t[1], 2, VER, n_scores=100)  # chunk 2 current version but only 100 frames: ends at 126.7s
+    r = _gate(t)
+    assert r["verdict"] == "NOT SAFE"
+    assert any("coverage ends" in x for x in r["reasons"])
+
+
 def test_hash_helper_matches_hashlib(tmp_path):
     p = tmp_path / "f"
     p.write_bytes(b"abc")
