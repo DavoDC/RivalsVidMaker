@@ -310,6 +310,20 @@ def test_plan_video_with_reencode_checked_passes_true():
 
 # ---- empty states --------------------------------------------------------------------------------
 
+def test_ready_character_without_a_plan_still_offers_compile_and_upload():
+    _html, _props, _labels, buttons = _render(compile_tab.build, _no_job_source("ready"))
+    assert any(b.text == "Compile video" for b in buttons)
+    elements = _page_elements(compile_tab.build, _no_job_source("ready"))
+    assert len(_marked(elements, "compile-upload")) == 1
+
+
+def test_compile_without_a_plan_calls_compile_now_with_the_pickers_and_upload():
+    calls = []
+    _click("compile-video", _no_job_source("ready"),
+           {"compile_now": lambda *args: calls.append(args)})
+    assert calls == [("THOR", 900, False, True)]
+
+
 def test_no_plan_names_the_next_action():
     _html, _props, labels, _buttons = _render(compile_tab.build, _no_job_source("ready"))
     assert NOTHING_TO_CHOOSE in labels

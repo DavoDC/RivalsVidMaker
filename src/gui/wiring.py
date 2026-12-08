@@ -21,7 +21,7 @@ from gui import bridge, jobs
 
 TAB_ACTIONS = {
     "clips": ("sort", "scan", "keep", "recycle"),
-    "compile": ("plan", "compile", "keep", "recycle", "keep_both", "drop_one"),
+    "compile": ("plan", "compile", "compile_now", "keep", "recycle", "keep_both", "drop_one"),
     "videos": ("upload", "mark_live", "plan_cleanup", "apply_cleanup", "sign_in", "restore"),
 }
 STALE = "This plan is no longer valid. Make the plan again."
@@ -141,7 +141,8 @@ class Actions:
         table = {
             "clips": {"sort": self._sort, "scan": self._scan,
                       "keep": self._clip_keep, "recycle": self._clip_recycle},
-            "compile": {"plan": self._plan, "compile": self._compile, "keep": self._keep,
+            "compile": {"plan": self._plan, "compile": self._compile, "compile_now": self._compile_now,
+                        "keep": self._keep,
                         "recycle": self._recycle, "keep_both": self._keep_both, "drop_one": self._drop_one},
             "videos": {"upload": self._upload, "mark_live": self._mark_live,
                        "plan_cleanup": self._plan_cleanup, "apply_cleanup": self._apply_cleanup,
@@ -184,6 +185,12 @@ class Actions:
         self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
         _toast(f"Planned video for {character}.")
         _refresh("/tab/compile")
+
+    def _compile_now(self, character: str, length_s, reencode, upload: bool = True) -> None:
+        """Plan and compile in one step, for a ready character the user did not review first."""
+        token, plan = bridge.plan_compile(self.config, character, float(length_s))
+        self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
+        self._compile(token, {}, upload)
 
     def _compile(self, nonce: str, decisions: dict, upload: bool = True) -> None:
         held = self._held.get("compile_plan")

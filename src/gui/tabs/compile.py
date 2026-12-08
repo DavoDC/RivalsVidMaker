@@ -192,21 +192,29 @@ def build(source, actions=None) -> None:
                 lambda: _call(actions, "plan", character.value, int(length.value), bool(reencode.value)),
                 busy)
 
-    if plan is None:
-        ui.label(NOTHING_TO_CHOOSE).style(_BODY)
-        return
-
-    batches = plan.get("batches") or []
+    batches = (plan or {}).get("batches") or []
     clip_count = sum(len(kept_clips(batch)) for batch in batches)
     with ui.row().style("justify-content:space-between;align-items:center;width:100%;gap:16px;flex-wrap:wrap;"):
-        ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
-                 f"{_plural(clip_count, 'clip')}.").style(_BODY)
+        if plan is None:
+            ui.label(NOTHING_TO_CHOOSE).style(_BODY)
+        else:
+            ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
+                     f"{_plural(clip_count, 'clip')}.").style(_BODY)
         with ui.row().style("align-items:center;gap:16px;flex-wrap:wrap;"):
             upload = ui.checkbox(UPLOAD_LABEL, value=True).mark("compile-upload")
             if busy:
                 upload.props("disable").style(_FADED)
-            _button("Compile video", "compile-video",
-                    lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)), busy)
+            if plan is None:
+                # A ready character can compile at once: the page plans and compiles in one step.
+                _button("Compile video", "compile-video",
+                        lambda: _call(actions, "compile_now", character.value, int(length.value),
+                                      bool(reencode.value), bool(upload.value)), busy)
+            else:
+                _button("Compile video", "compile-video",
+                        lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)),
+                        busy)
+    if plan is None:
+        return
 
     reel.motion()
     # shortcut: bar still draws left-out clips, dim them if it confuses
