@@ -83,9 +83,15 @@ python src/main.py --cleanup --dry-run   # preview cleanup without moving files
 python src/ko_detect.py                  # ground truth test
 python src/ko_detect.py <clip_path>      # single clip debug
 
+# OldCompilations archive (whole-chain clips, QUAD+ only):
+python scripts/oldcomp.py run-all --dry-run   # print rescan, extract, gate stages with time estimates
+python scripts/oldcomp.py run-all             # rescan, extract every video's chains, then the read-only gate
+
 # Tests:
 pytest
 ```
+
+Chains are clipped as a whole chain: from the first kill through every tier to the peak, never just the top tier (plan_extraction cuts first event minus 4 s to last event plus 3 s).
 
 Note: `--cleanup` as a standalone flag is being phased into the interactive menu. Eventually all actions will be accessible from within run.bat with no extra flags needed.
 
