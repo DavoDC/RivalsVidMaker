@@ -3,6 +3,7 @@ Tests for config.py - configuration loading and validation.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -138,3 +139,12 @@ class TestLoad:
         cfg_path = write_config(tmp_path, data)
         config = load(cfg_path)
         assert config.target_batch_seconds == 1200
+
+
+def test_example_config_covers_every_key_config_py_reads():
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "src" / "config.py").read_text(encoding="utf-8")
+    keys = set(re.findall(r'raw(?:\.get\(|\[)"([a-z_0-9]+)"', text))
+    example = json.loads((root / "config" / "config.example.json").read_text(encoding="utf-8"))
+    missing = sorted(keys - set(example))
+    assert not missing, f"config/config.example.json is missing keys config.py reads: {', '.join(missing)}"

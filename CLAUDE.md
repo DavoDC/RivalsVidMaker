@@ -43,7 +43,7 @@ dependencies/
   ffmpeg/               ffmpeg.exe + ffprobe.exe + ffplay.exe (gitignored, user provides)
   yt-dlp.exe            used by scripts/download_playlist.py (gitignored)
 config/
-  config.json           : your local config (gitignored)
+  config.json           : your local config (tracked for now; meant to be gitignored)
   config.example.json   : template (tracked)
 pytest.ini              : test config (testpaths=tests, pythonpath=src)
 ```

@@ -11,5 +11,8 @@
   "state_path": "data/state.json",
   "youtube_channel_id": "UC4xPDj5h-MRmTaa8-xIBfaA",
   "force_rescan_cache": false,
+  "use_pass2_scanner": false,
+  "vlc_path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
+  "token_path": "config/token.json",
   "trim_end_card": true
 }
