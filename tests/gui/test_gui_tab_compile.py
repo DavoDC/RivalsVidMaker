@@ -23,7 +23,7 @@ TESTID = re.compile(r'data-testid="([^"]+)"')
 ROW_PREFIXES = ("plan-clip-", "plan-dup-")
 BAD_CHARS = (chr(0x00B7), chr(0x2013), chr(0x2014))
 LIT = ("QUAD", "PENTA", "HEXA")
-NOTHING_TO_CHOOSE = "Pick a character, then press Plan video."
+NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
 NO_CHARACTER_COPY = "Compile needs 10 minutes of clips for one character. Scan for KOs on the Clips tab to count them."
 
 
@@ -268,26 +268,16 @@ def _marked(elements, marker):
     return [e for e in elements if marker in (getattr(e, "_markers", None) or [])]
 
 
-def test_character_picker_lists_only_ready_characters():
-    elements = _page_elements(compile_tab.build, FixtureSource("ready"))
-    pickers = [e for e in _marked(elements, "compile-character") if isinstance(e, ui.select)]
-    assert len(pickers) == 1
-    ready = [c["name"] for c in view_model.snapshot(FixtureSource("ready"))["clips"]["characters"] if c["ready"]]
-    assert list(pickers[0].options) == ready
-    assert "SQUIRREL GIRL" not in pickers[0].options
-
-
 def test_pickers_use_the_dark_field_style_so_their_labels_read_on_the_ground():
     elements = _page_elements(compile_tab.build, FixtureSource("ready"))
-    for marker in ("compile-character", "compile-length"):
+    for marker in ("compile-length",):
         picker = next(e for e in _marked(elements, marker) if isinstance(e, ui.select))
         assert "dark" in picker._props, f"{marker} needs the dark prop to read on the dark ground"
 
 
-def test_plan_video_calls_plan_with_character_length_and_reencode_flag():
+def test_plan_video_row_calls_plan_with_character_length_and_reencode_flag():
     calls = []
-    _click("plan-video", _no_job_source("ready"),
-           {"plan": lambda *args: calls.append(("plan",) + args)})
+    _click("plan-THOR", _no_job_source("ready"), {"plan": lambda *args: calls.append(("plan",) + args)})
     assert calls == [("plan", "THOR", 900, False)]
 
 
@@ -302,10 +292,15 @@ def test_plan_video_with_reencode_checked_passes_true():
             await user.open("/")
             box = next(iter(user.find(marker="compile-reencode").elements))
             box.set_value(True)
-            user.find(marker="plan-video").click()
+            user.find(marker="plan-THOR").click()
 
     asyncio.run(run())
     assert calls == [("THOR", 900, True)]
+
+
+def test_no_top_character_picker_or_top_plan_button():
+    elements = _page_elements(compile_tab.build, _no_job_source("ready"))
+    assert _marked(elements, "compile-character") == [] and _marked(elements, "plan-video") == []
 
 
 # ---- empty states --------------------------------------------------------------------------------
@@ -327,18 +322,11 @@ def test_ready_roster_row_plans_that_character():
     assert calls == [(folder, 900, False)]
 
 
-def test_ready_character_without_a_plan_still_offers_compile_and_upload():
-    _html, _props, _labels, buttons = _render(compile_tab.build, _no_job_source("ready"))
+def test_compile_and_upload_appear_only_once_a_plan_is_held():
+    _h, _p, _l, buttons = _render(compile_tab.build, _no_job_source("ready"))
+    assert not any(b.text == "Compile video" for b in buttons)
+    _h, _p, _l, buttons = _render(compile_tab.build, FixtureSource("plan"))
     assert any(b.text == "Compile video" for b in buttons)
-    elements = _page_elements(compile_tab.build, _no_job_source("ready"))
-    assert len(_marked(elements, "compile-upload")) == 1
-
-
-def test_compile_without_a_plan_calls_compile_now_with_the_pickers_and_upload():
-    calls = []
-    _click("compile-video", _no_job_source("ready"),
-           {"compile_now": lambda *args: calls.append(args)})
-    assert calls == [("THOR", 900, False, True)]
 
 
 def test_no_plan_names_the_next_action():
@@ -401,11 +389,6 @@ def test_progress_track_keeps_a_fixed_width_so_flex_rows_cannot_collapse_it():
     assert "width:240px" in track
     assert "max-width:100%" in track
     assert "flex:none" in track
-
-
-def test_character_options_map_folders_to_display_names_in_order():
-    assert compile_tab.character_options(["HELA", "SQUIRREL_GIRL"]) == {"HELA": "Hela", "SQUIRREL_GIRL": "Squirrel Girl"}
-    assert list(compile_tab.character_options(["SQUIRREL_GIRL", "HELA"])) == ["SQUIRREL_GIRL", "HELA"]
 
 
 def test_empty_state_lists_closest_characters_as_progress():
@@ -518,7 +501,7 @@ def test_plan_actions_do_nothing_without_handlers():
     low = next(c for b in plan["batches"] for c in b["clips"] if c["tier"] not in LIT)
     tid = view_model.testid("plan-clip", low["name"])
     _click("compile-video", FixtureSource("plan"), None)
-    _click("plan-video", FixtureSource("ready"), None)
+    _click("plan-THOR", FixtureSource("ready"), None)
     _click(f"keep-{tid}", FixtureSource("plan"), None)
 
 

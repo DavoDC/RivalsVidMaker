@@ -239,15 +239,6 @@ def test_compile_submits_the_nonce_with_merged_decisions_and_the_reencode_flag(a
                       "extra": 0, "force": True, "upload": True}
 
 
-def test_compile_now_plans_then_compiles_in_one_step_and_clears_the_plan(actions, fake_bridge, fake_ui):
-    actions.for_tab("compile")["compile_now"]("THOR", 900, True, False)
-    names = [call[0] for call in fake_bridge.calls]
-    assert names == ["plan_compile", "compile"]
-    _, args, kwargs = fake_bridge.calls[-1]
-    assert kwargs["force"] is True and kwargs["upload"] is False
-    assert "compile_plan" not in actions.held_plans()
-
-
 def test_compile_with_upload_off_passes_false_and_toasts_the_no_upload_line(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
     compile_tab["plan"]("THOR", 900, False)
@@ -636,8 +627,7 @@ def test_make_actions_hands_the_runner_to_the_fixture_stand_in(config, tmp_path)
 
 def test_every_tab_has_exactly_the_keys_the_tabs_call(actions):
     assert set(wiring.TAB_ACTIONS["clips"]) == {"sort", "scan", "keep", "recycle"}
-    assert set(wiring.TAB_ACTIONS["compile"]) == {"plan", "compile", "compile_now", "keep", "recycle",
-                                                  "keep_both", "drop_one"}
+    assert set(wiring.TAB_ACTIONS["compile"]) == {"plan", "compile", "keep", "recycle", "keep_both", "drop_one"}
     assert set(wiring.TAB_ACTIONS["videos"]) == {"upload", "mark_live", "plan_cleanup", "apply_cleanup",
                                                  "sign_in", "restore"}
     for tab, names in wiring.TAB_ACTIONS.items():

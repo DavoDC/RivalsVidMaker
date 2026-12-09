@@ -36,7 +36,7 @@ The rows marked missing or partial in the parity table below. Deferred past the 
 
 | Terminal action | GUI home | Status |
 |---|---|---|
-| Compile a new video, pick character | Compile tab: character, Plan video | built |
+| Compile a new video, pick character | Compile tab: Plan video on the character's row | built |
 | Low-value clip: include or recycle | Compile plan rows: Keep, Recycle | built |
 | Low-value clip: view in VLC | "Open in player" | missing |
 | Video length | Compile tab: target length | built |

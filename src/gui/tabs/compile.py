@@ -21,7 +21,7 @@ NAME_COL = 220          # the near-ready name cell's fixed width, so the time la
 READY_MINUTES = 10      # a character is ready with one batch of this much clip time (config min_batch_seconds)
 DEFAULT_MINUTES = 15    # the default video length, about fifteen minutes (DESIGN.md section 7)
 LENGTH_MINUTES = (10, 15, 20)
-NOTHING_TO_CHOOSE = "Pick a character, then press Plan video."
+NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
 NO_CHARACTER_COPY = (f"Compile needs {READY_MINUTES} minutes of clips for one character. "
                      "Scan for KOs on the Clips tab to count them.")
 DUPLICATE_HEADING = "Possible duplicates"
@@ -42,11 +42,6 @@ def _plural(count: int, word: str) -> str:
 
 def _ready_names(state: dict) -> list[str]:
     return [c["name"] for c in state["clips"]["characters"] if c.get("ready")]
-
-
-def character_options(ready: list[str]) -> dict[str, str]:
-    """Character select options: folder value mapped to its display name, in the order given."""
-    return {folder: avatars.display_name(folder) for folder in ready}
 
 
 def closest(state: dict, n: int = 3) -> list[tuple[str, int]]:
@@ -99,12 +94,6 @@ def _roster_row(folder: str, seconds: int, ready: bool, on_plan, busy: bool) -> 
         ui.html(progress_bar_html(seconds))
         if ready:
             _button("Plan video", f"plan-{folder}", on_plan, busy)
-
-
-def _default_character(ready: list[str], plan: dict | None) -> str:
-    if plan and plan.get("character") in ready:
-        return plan["character"]
-    return ready[0]
 
 
 def _decisions(plan: dict) -> dict:
@@ -182,13 +171,10 @@ def _duplicate_row(dup: dict, actions: dict, busy: bool) -> None:
                        resolution == "drop_one")
 
 
-def _roster_section(state: dict, character, length, reencode, actions: dict, busy: bool) -> None:
-    """Every character's fill, ready ones included, so the tab keeps showing who is close."""
+def _roster_section(state: dict, length, reencode, actions: dict, busy: bool) -> None:
+    """Every character's fill, ready ones included; a ready row's Plan video starts the flow for that character."""
     def plan_for(folder: str):
-        def go():
-            character.set_value(folder)
-            _call(actions, "plan", folder, int(length.value), bool(reencode.value))
-        return go
+        return lambda: _call(actions, "plan", folder, int(length.value), bool(reencode.value))
 
     ui.label("Characters").style(
         f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
@@ -205,51 +191,38 @@ def build(source, actions=None) -> None:
     heading("Compile")
     if busy:
         ui.label(f'Busy: "{job.get("title") or "a job"}"').style(_UI + f"color:{tokens.TEXT_DIM};")
-    ready = _ready_names(state)
-    if not ready:
+    if not _ready_names(state):
         ui.label(NO_CHARACTER_COPY).style(_BODY)
         for folder, seconds in closest(state):
             _closest_row(folder, seconds)
         return
 
+    # The roster is the way in: the length and re-encode choices sit on one quiet line above it.
     with ui.row().style("align-items:flex-end;gap:16px;width:100%;flex-wrap:wrap;"):
-        character = ui.select(options=character_options(ready), value=_default_character(ready, plan), label="Character") \
-            .props("dark").mark("compile-character").style("min-width:200px;")
         length = ui.select(options={m * 60: f"{m} minutes" for m in LENGTH_MINUTES},
-                           value=DEFAULT_MINUTES * 60, label="Length") \
-            .props("dark").mark("compile-length").style("min-width:160px;")
+                           value=DEFAULT_MINUTES * 60, label="Length")             .props("dark").mark("compile-length").style("min-width:160px;")
         reencode = ui.checkbox(REENCODE_LABEL, value=False).mark("compile-reencode")
         if busy:
-            for picker in (character, length, reencode):
-                picker.props("disable").style(_FADED)
-        _button("Plan video", "plan-video",
-                lambda: _call(actions, "plan", character.value, int(length.value), bool(reencode.value)),
-                busy)
+            for control in (length, reencode):
+                control.props("disable").style(_FADED)
 
-    batches = (plan or {}).get("batches") or []
+    if plan is None:
+        ui.label(NOTHING_TO_CHOOSE).style(_BODY)
+        _roster_section(state, length, reencode, actions, busy)
+        return
+
+    batches = plan.get("batches") or []
     clip_count = sum(len(kept_clips(batch)) for batch in batches)
     with ui.row().style("justify-content:space-between;align-items:center;width:100%;gap:16px;flex-wrap:wrap;"):
-        if plan is None:
-            ui.label(NOTHING_TO_CHOOSE).style(_BODY)
-        else:
-            ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
-                     f"{_plural(clip_count, 'clip')}.").style(_BODY)
+        ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
+                 f"{_plural(clip_count, 'clip')}.").style(_BODY)
         with ui.row().style("align-items:center;gap:16px;flex-wrap:wrap;"):
             upload = ui.checkbox(UPLOAD_LABEL, value=True).mark("compile-upload")
             if busy:
                 upload.props("disable").style(_FADED)
-            if plan is None:
-                # A ready character can compile at once: the page plans and compiles in one step.
-                _button("Compile video", "compile-video",
-                        lambda: _call(actions, "compile_now", character.value, int(length.value),
-                                      bool(reencode.value), bool(upload.value)), busy)
-            else:
-                _button("Compile video", "compile-video",
-                        lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)),
-                        busy)
-    if plan is None:
-        _roster_section(state, character, length, reencode, actions, busy)
-        return
+            _button("Compile video", "compile-video",
+                    lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)),
+                    busy, _FILLED)
 
     reel.motion()
     # shortcut: bar still draws left-out clips, dim them if it confuses
@@ -264,4 +237,4 @@ def build(source, actions=None) -> None:
             f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
         for dup in duplicates:
             _duplicate_row(dup, actions, busy)
-    _roster_section(state, character, length, reencode, actions, busy)
+    _roster_section(state, length, reencode, actions, busy)
