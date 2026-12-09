@@ -1,24 +1,36 @@
 """Tests that OldCompilations paths derive from the home folder, not a hard-coded per-user folder."""
 
 import re
+import subprocess
 from pathlib import Path
 
 import channel_fetch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 USER_PATH = re.compile(r"Users[\\/]+(?!YourName\b)\w+", re.IGNORECASE)
-FILES = [
-    REPO_ROOT / "src" / "channel_fetch.py",
-    REPO_ROOT / "scripts" / "oldcomp.py",
-    REPO_ROOT / "scripts" / "once_off" / "download_playlist.py",
-    REPO_ROOT / "tests" / "test_ko_ncc.py",
-]
+
+
+def _tracked_text_files():
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    for rel in listed:
+        if rel == "config/config.json" or rel.startswith(("assets/", "dependencies/")):
+            continue
+        try:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        yield rel, text
 
 
 def test_sources_have_no_hardcoded_users_folder():
-    for path in FILES:
-        text = path.read_text(encoding="utf-8")
-        assert not USER_PATH.search(text), f"hard-coded user folder in {path.name}"
+    hits = []
+    for rel, text in _tracked_text_files():
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if USER_PATH.search(line):
+                hits.append(f"{rel}:{lineno}")
+    assert not hits, "hard-coded user folder in:\n" + "\n".join(hits)
 
 
 def test_oldcomp_root_defaults_to_home_videos():

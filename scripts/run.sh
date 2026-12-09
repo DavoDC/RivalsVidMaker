@@ -1,4 +1,4 @@
 #!/bin/bash
-cd /c/Users/David/GitHubRepos/RivalsVidMaker
+cd "$(dirname "$0")/.."
 python src/main.py
 exec bash

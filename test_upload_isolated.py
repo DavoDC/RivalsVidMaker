@@ -21,7 +21,7 @@ config = load()
 if len(sys.argv) > 1:
     video_path = Path(sys.argv[1])
 else:
-    video_path = Path("C:/Users/David/Downloads/Instagram_2.mp4")
+    video_path = Path.home() / "Downloads" / "Instagram_2.mp4"
 
 if not video_path.exists():
     print(f"ERROR: Video not found: {video_path}")

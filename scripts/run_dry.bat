@@ -1,2 +1,2 @@
 @echo off
-wt.exe -p "Git Bash" -d "C:\Users\David\GitHubRepos\RivalsVidMaker" "C:\Program Files\Git\bin\bash.exe" --login -i "/c/Users/David/GitHubRepos/RivalsVidMaker/scripts/run_dry.sh"
+wt.exe -p "Git Bash" -d "%~dp0.." "C:\Program Files\Git\bin\bash.exe" --login -i "%~dp0run_dry.sh"

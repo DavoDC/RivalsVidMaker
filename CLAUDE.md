@@ -129,7 +129,7 @@ On every run the pipeline first calls `sort_clips(clips_path)` to move any video
 No further subfolders. Once a clip is compiled into a video it moves to `Output\CHARACTER_DATE\clips\`. It does NOT stay in Highlights. Highlights is a pure intake zone: new clips arrive → get sorted → stay until compiled.
 
 ## Video folder structure
-Root: `C:\Users\David\Videos\MarvelRivals\`
+Root: `%USERPROFILE%\Videos\MarvelRivals\`
 
 ## End-to-end clip lifecycle (game -> pipeline -> YouTube)
 
@@ -145,7 +145,7 @@ Understanding this flow is essential for designing pipeline features.
 ### Stage 2: Manual save to disk (in-game UI)
 - David reviews the "RECENT HIGHLIGHTS 5/5" panel in-game.
 - Each clip has a **SAVE** button. He presses SAVE on clips worth keeping.
-- Pressing SAVE writes the `.mp4` file to `C:\Users\David\Videos\MarvelRivals\Highlights\` on disk.
+- Pressing SAVE writes the `.mp4` file to `%USERPROFILE%\Videos\MarvelRivals\Highlights\` on disk.
 - Saved clips show a **"SAVED" badge** on the thumbnail; clips being written show **"SAVING"**.
 - Clips David does NOT save are lost when new clips push them out of the buffer.
 - Reference screenshot: `data/examples/Marvel_Rivals_Highlights_UI.png`
