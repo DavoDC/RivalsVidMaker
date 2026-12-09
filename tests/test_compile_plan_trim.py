@@ -61,6 +61,23 @@ def _detect_counter(monkeypatch, value: float = 5.0) -> list:
     return calls
 
 
+class TestTrimAll:
+
+    def test_probes_overlap_and_each_clip_keeps_its_own_result(self, tmp_path, monkeypatch):
+        import threading
+        folder = tmp_path / "THOR"
+        clips = [_clip(folder, f"THOR_2026-03-{d:02d}_10-00-00.mp4", 60.0) for d in range(1, 5)]
+        barrier = threading.Barrier(2, timeout=5)  # only passes if two probes run at once
+
+        def fake_detect(path, duration, ffmpeg):
+            barrier.wait()
+            return float(path.name[13:15])
+
+        monkeypatch.setattr(pipeline, "detect_card_seconds", fake_detect)
+        pipeline._trim_all(_config(tmp_path), clips, tmp_path / "cache", workers=2)
+        assert [c.trim_end for c in clips] == [1.0, 2.0, 3.0, 4.0]
+
+
 class TestPlanTrim:
 
     def test_each_clip_is_probed_once_then_read_from_cache(self, tmp_path, monkeypatch):

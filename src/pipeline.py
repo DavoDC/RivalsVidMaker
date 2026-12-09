@@ -630,6 +630,15 @@ def _card_trim(config: Config, clip: Clip, cache_dir: Path) -> float:
     return card
 
 
+def _trim_all(config: Config, clips: list[Clip], cache_dir: Path, workers: int = 4) -> None:
+    """Set trim_end on every clip. Probes are independent ffmpeg runs, so uncached ones overlap."""
+    if not clips:
+        return
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(clips)))) as pool:
+        for clip, card in zip(clips, pool.map(lambda c: _card_trim(config, c, cache_dir), clips)):
+            clip.trim_end = card
+
+
 def plan_compile(config: Config, character: Path | str, target_s: float) -> CompilePlan:
     """
     Plan a compile without renaming, moving, encoding or prompting.
@@ -643,8 +652,7 @@ def plan_compile(config: Config, character: Path | str, target_s: float) -> Comp
     cache_dir = clip_cache.character_cache_dir(config.cache_dir, char_name)
     clips = scan_folder(folder, config.ffprobe, protect_recent=0, cache_dir=cache_dir)
     if config.trim_end_card:
-        for clip in clips:
-            clip.trim_end = _card_trim(config, clip, cache_dir)
+        _trim_all(config, clips, cache_dir)
     plan = CompilePlan(character=char_name, folder=folder, target_s=target_s,
                        batches=[], duplicates=[], low_value=[])
     batches = make_batches(clips, target_s)
