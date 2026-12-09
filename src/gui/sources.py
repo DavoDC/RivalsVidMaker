@@ -83,6 +83,14 @@ def _unsorted(cfg: Config) -> list[dict]:
             for i, p in enumerate(paths)]
 
 
+def _is_ready(scanned: list[Clip], target: int, minimum: int) -> bool:
+    """Ready when the scanned clip time covers one video. Batches seal at the target, so with the minimum equal to
+    the target no single batch reaches it; the total decides, and a batch of at least the minimum still counts."""
+    if sum(c.duration for c in scanned) >= minimum:
+        return True
+    return any(b.total_duration >= minimum for b in batcher.make_batches(scanned, target=target))
+
+
 def _character(folder: Path, cfg: Config) -> dict:
     paths = _video_files(folder)
     scanned: list[Clip] = []
@@ -92,7 +100,6 @@ def _character(folder: Path, cfg: Config) -> dict:
         if isinstance(duration, (int, float)) and duration > 0:
             scanned.append(Clip(path=path, duration=float(duration)))
     total = sum(c.duration for c in scanned)
-    batches = batcher.make_batches(scanned, target=cfg.target_batch_seconds)
     return {
         "name": folder.name,
         "clips": len(paths),
@@ -101,7 +108,7 @@ def _character(folder: Path, cfg: Config) -> dict:
         "scanned": len(scanned),
         "unscanned": len(paths) - len(scanned),
         "tiers": _tier_counts(paths, clip_cache.character_cache_dir(cfg.cache_dir, folder.name)),
-        "ready": any(b.total_duration >= cfg.min_batch_seconds for b in batches),
+        "ready": _is_ready(scanned, cfg.target_batch_seconds, cfg.min_batch_seconds),
     }
 
 

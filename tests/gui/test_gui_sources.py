@@ -174,6 +174,14 @@ def test_protocol_is_satisfied_by_both_sources(tmp_path):
     assert isinstance(RealSource(_make_config(tmp_path)), Source)
 
 
+def test_ready_counts_total_clip_time_not_one_batch():
+    """Batches seal at the target, so with min == target no single batch reaches it: total time must decide."""
+    from clip_scanner import Clip
+    clips = [Clip(path=Path("a.mp4"), duration=500.0), Clip(path=Path("b.mp4"), duration=400.0)]
+    assert sources._is_ready(clips, 900, 900) is True
+    assert sources._is_ready(clips[:1], 900, 900) is False
+
+
 # ── RealSource on a tmp Highlights tree ───────────────────────────────────────
 
 def test_real_source_lists_characters_unsorted_and_output_folders(tmp_path):
