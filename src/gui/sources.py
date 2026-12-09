@@ -83,10 +83,14 @@ def _unsorted(cfg: Config) -> list[dict]:
             for i, p in enumerate(paths)]
 
 
+def _playable_total(clips: list[Clip]) -> float:
+    return sum(c.playable_duration for c in clips)
+
+
 def _is_ready(scanned: list[Clip], target: int, minimum: int) -> bool:
     """Ready when the scanned clip time covers one video. Batches seal at the target, so with the minimum equal to
     the target no single batch reaches it; the total decides, and a batch of at least the minimum still counts."""
-    if sum(c.duration for c in scanned) >= minimum:
+    if _playable_total(scanned) >= minimum:
         return True
     return any(b.total_duration >= minimum for b in batcher.make_batches(scanned, target=target))
 
@@ -98,8 +102,12 @@ def _character(folder: Path, cfg: Config) -> dict:
         entry = _cache_entry(path, clip_cache.character_cache_dir(cfg.cache_dir, folder.name))
         duration = entry.get("duration") if entry else None
         if isinstance(duration, (int, float)) and duration > 0:
-            scanned.append(Clip(path=path, duration=float(duration)))
-    total = sum(c.duration for c in scanned)
+            clip = Clip(path=path, duration=float(duration))
+            card = entry.get("card_seconds")
+            if cfg.trim_end_card and isinstance(card, (int, float)) and card > 0:
+                clip.trim_end = float(card)
+            scanned.append(clip)
+    total = _playable_total(scanned)
     return {
         "name": folder.name,
         "clips": len(paths),

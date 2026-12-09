@@ -182,6 +182,22 @@ def test_ready_counts_total_clip_time_not_one_batch():
     assert sources._is_ready(clips[:1], 900, 900) is False
 
 
+def test_ready_counts_playable_time_after_the_end_card_trim():
+    """A trimmed end card is not video the compile will contain, so it must not count toward ready."""
+    from clip_scanner import Clip
+    clips = [Clip(path=Path("a.mp4"), duration=500.0, trim_end=10.0),
+             Clip(path=Path("b.mp4"), duration=400.0)]
+    assert sources._is_ready(clips, 900, 900) is False
+    clips[0].trim_end = 0.0
+    assert sources._is_ready(clips, 900, 900) is True
+
+
+def test_real_source_reads_card_seconds_from_cache_into_minutes(tmp_path):
+    from clip_scanner import Clip
+    clip = Clip(path=Path("a.mp4"), duration=100.0, trim_end=20.0)
+    assert sources._playable_total([clip]) == 80.0
+
+
 # ── RealSource on a tmp Highlights tree ───────────────────────────────────────
 
 def test_real_source_lists_characters_unsorted_and_output_folders(tmp_path):
