@@ -69,6 +69,89 @@ class TestMakeBatches:
         batches = make_batches(clips, target=900)
         assert len(batches) == 3
 
+    # ── End-card trim ─────────────────────────────────────────────────────────
+
+    def test_clip_trim_end_defaults_to_zero(self):
+        assert Clip(path=Path("a.mp4"), duration=10.0).trim_end == 0.0
+
+    def test_total_duration_subtracts_trim_end(self):
+        clips = [Clip(path=Path("a.mp4"), duration=100.0, trim_end=5.5),
+                 Clip(path=Path("b.mp4"), duration=50.0)]
+        batches = make_batches(clips, target=900)
+        assert batches[0].total_duration == pytest.approx(144.5)
+
+    def test_packing_uses_trimmed_length(self):
+        # 31 clips of 30 s would overflow 900 s; trimmed to 29 s they all fit (899 s)
+        clips = [Clip(path=Path(f"clip_{i}.mp4"), duration=30.0, trim_end=1.0) for i in range(31)]
+        batches = make_batches(clips, target=900)
+        assert len(batches) == 1
+        assert len(batches[0].clips) == 31
+
+    # ── Cold open: the best clip leads each video ─────────────────────────────
+
+    def test_penta_among_quads_leads_the_batch(self):
+        clips = [
+            Clip(path=Path("THOR_2026-03-01_10-00-00_QUAD.mp4"), duration=60.0),
+            Clip(path=Path("THOR_2026-03-01_11-00-00_PENTA.mp4"), duration=40.0),
+            Clip(path=Path("THOR_2026-03-01_12-00-00_QUAD.mp4"), duration=90.0),
+        ]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips] == [
+            "THOR_2026-03-01_11-00-00_PENTA.mp4",
+            "THOR_2026-03-01_10-00-00_QUAD.mp4",
+            "THOR_2026-03-01_12-00-00_QUAD.mp4",
+        ]
+
+    def test_tier_ties_go_to_the_longer_clip(self):
+        clips = [
+            Clip(path=Path("a_QUAD.mp4"), duration=30.0),
+            Clip(path=Path("b_QUAD.mp4"), duration=50.0),
+            Clip(path=Path("c_TRIPLE.mp4"), duration=90.0),
+        ]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips] == ["b_QUAD.mp4", "a_QUAD.mp4", "c_TRIPLE.mp4"]
+
+    def test_tier_ranks_hexa_over_penta_over_quad_over_triple(self):
+        clips = [
+            Clip(path=Path("a_TRIPLE.mp4"), duration=10.0),
+            Clip(path=Path("b_HEXA.mp4"), duration=10.0),
+            Clip(path=Path("c_PENTA.mp4"), duration=10.0),
+        ]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips][0] == "b_HEXA.mp4"
+
+    def test_no_tiered_clip_keeps_the_order(self):
+        clips = [Clip(path=Path(f"clip_{i}.mp4"), duration=float(10 + i)) for i in range(4)]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips] == [c.name for c in clips]
+
+    def test_double_and_ko_are_not_ranked(self):
+        clips = [
+            Clip(path=Path("a_DOUBLE.mp4"), duration=100.0),
+            Clip(path=Path("b_KO.mp4"), duration=90.0),
+            Clip(path=Path("c.mp4"), duration=30.0),
+        ]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips] == ["a_DOUBLE.mp4", "b_KO.mp4", "c.mp4"]
+
+    def test_each_video_gets_its_own_best_clip_first(self):
+        clips = [
+            Clip(path=Path("a_TRIPLE.mp4"), duration=500.0),
+            Clip(path=Path("b_HEXA.mp4"), duration=400.0),
+            Clip(path=Path("c_QUAD.mp4"), duration=500.0),
+            Clip(path=Path("d_PENTA.mp4"), duration=400.0),
+        ]
+        batches = make_batches(clips, target=900)
+        assert [c.name for c in batches[0].clips] == ["b_HEXA.mp4", "a_TRIPLE.mp4"]
+        assert [c.name for c in batches[1].clips] == ["d_PENTA.mp4", "c_QUAD.mp4"]
+
+    def test_cold_open_does_not_change_batch_sizes(self):
+        clips = [Clip(path=Path("x_HEXA.mp4"), duration=500.0),
+                 Clip(path=Path("y.mp4"), duration=500.0)]
+        batches = make_batches(clips, target=900)
+        assert len(batches) == 2
+        assert batches[0].total_duration == 500.0
+
     # ── Idempotency ───────────────────────────────────────────────────────────
 
     def test_idempotent(self):

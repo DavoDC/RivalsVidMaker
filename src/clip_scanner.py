@@ -20,10 +20,16 @@ VIDEO_EXTS = {".mp4"}  # Marvel Rivals only saves .mp4
 class Clip:
     path: Path
     duration: float  # seconds
+    trim_end: float = 0.0  # seconds cut from the end (dark end card); 0 = keep whole clip
 
     @property
     def name(self) -> str:
         return self.path.name
+
+    @property
+    def playable_duration(self) -> float:
+        """Seconds that reach the compiled video (duration minus the trimmed end card)."""
+        return self.duration - self.trim_end
 
 
 def probe_duration(path: Path, ffprobe: Path) -> float:

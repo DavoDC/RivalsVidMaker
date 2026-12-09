@@ -20,6 +20,44 @@ def make_batch(number: int = 1, durations: tuple[float, ...] = (30.0, 30.0)) -> 
     return Batch(number=number, clips=clips)
 
 
+def _capture_concat_list(batch: Batch, tmp_path: Path) -> list[str]:
+    """Run encode() with ffmpeg stubbed and return the concat list lines it wrote."""
+    seen: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["lines"] = Path(cmd[cmd.index("-i") + 1]).read_text(encoding="utf-8").splitlines()
+        return MagicMock(returncode=0, stderr="")
+
+    with patch("encoder.subprocess.run", side_effect=fake_run), \
+         patch("encoder.AnimatedTicker"):
+        encode(batch, "THOR", tmp_path, Path("ffmpeg"))
+    return seen["lines"]
+
+
+class TestConcatList:
+
+    def test_trimmed_clip_gets_an_outpoint_after_its_file_line(self, tmp_path):
+        clips = [Clip(path=Path("/videos/clip_0.mp4"), duration=100.0, trim_end=5.8)]
+        lines = _capture_concat_list(Batch(number=1, clips=clips), tmp_path)
+        assert lines[0].startswith("file '")
+        assert lines[1] == "outpoint 94.200"
+
+    def test_untrimmed_clip_has_no_outpoint(self, tmp_path):
+        clips = [Clip(path=Path("/videos/clip_0.mp4"), duration=100.0)]
+        lines = _capture_concat_list(Batch(number=1, clips=clips), tmp_path)
+        assert len(lines) == 1
+        assert not any(line.startswith("outpoint") for line in lines)
+
+    def test_each_clip_keeps_its_own_outpoint(self, tmp_path):
+        clips = [
+            Clip(path=Path("/videos/a.mp4"), duration=60.0, trim_end=0.0),
+            Clip(path=Path("/videos/b.mp4"), duration=30.0, trim_end=4.5),
+        ]
+        lines = _capture_concat_list(Batch(number=1, clips=clips), tmp_path)
+        assert [line.split(" ")[0] for line in lines] == ["file", "file", "outpoint"]
+        assert lines[2] == "outpoint 25.500"
+
+
 class TestEncode:
 
     def test_stream_copy_in_ffmpeg_command(self, tmp_path):

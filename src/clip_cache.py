@@ -22,6 +22,8 @@ Field semantics:
   duration     float      - seconds (from ffprobe)
   width        int        - pixels
   height       int        - pixels
+  card_seconds float      - dark end card length to trim at compile time (0.0 = none)
+                           Key ABSENT = not yet probed (older entries stay valid)
 """
 
 import json

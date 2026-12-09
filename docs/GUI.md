@@ -12,6 +12,8 @@ A local NiceGUI app in `src/gui/`, started by `scripts/gui.bat` (`pythonw -m gui
 
 Engine changes that make this possible, each test first: progress listeners in `progress.py`; plan and apply pairs for cleanup, uncompile and compile, so planning never moves or renames a file; a low-value callback in `preprocess_all` instead of a prompt; an encode progress callback; one upload retry path that reports "sign in needed" instead of deleting the saved token. The terminal menu calls the same functions.
 
+A compile plan opens each video on its best clip (the highest tier in the filename, then the longer clip), and the dark end card at the tail of each clip is trimmed when `trim_end_card` is on (default true, `src/end_card.py`).
+
 ## Jobs
 
 One background worker runs one job at a time (sort, scan, compile, upload, cleanup, uncompile, recycle). A second start is refused with the running job's name. Jobs report real progress; scan and cleanup can be stopped between clips. History is kept in `data/gui/jobs.json`; a job that was running when the app stopped shows as interrupted.

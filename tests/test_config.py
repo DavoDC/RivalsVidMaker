@@ -120,6 +120,19 @@ class TestLoad:
         assert isinstance(cfg.token_path, Path)
         assert cfg.token_path == Path("scratch/token.json")
 
+    def test_trim_end_card_defaults_to_true(self, tmp_path):
+        cfg = load(write_config(tmp_path, dict(MINIMAL_CONFIG)))
+        assert cfg.trim_end_card is True
+
+    def test_trim_end_card_false_is_respected(self, tmp_path):
+        cfg = load(write_config(tmp_path, {**MINIMAL_CONFIG, "trim_end_card": False}))
+        assert cfg.trim_end_card is False
+
+    def test_example_config_sets_trim_end_card_true(self):
+        example = Path(__file__).resolve().parent.parent / "config" / "config.example.json"
+        data = json.loads(example.read_text(encoding="utf-8"))
+        assert data["trim_end_card"] is True
+
     def test_custom_target_batch_seconds(self, tmp_path):
         data = {**FULL_CONFIG, "target_batch_seconds": 1200}
         cfg_path = write_config(tmp_path, data)

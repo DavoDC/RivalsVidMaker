@@ -27,6 +27,7 @@ class Config:
     youtube_channel_id: str    # YouTube channel ID for validation (e.g. UC4xPDj5h-MRmTaa8-xIBfaA)
     vlc_path: Path | None      # optional: enables [v]iew option during clip review
     token_path: Path | None = None  # optional: YouTube token file; None means uploader.TOKEN_PATH
+    trim_end_card: bool = True      # cut the dark end card from each clip when compiling (stream copy outpoint)
 
 
 def load(path: Path = Path("config/config.json")) -> Config:
@@ -68,4 +69,5 @@ def load(path: Path = Path("config/config.json")) -> Config:
         youtube_channel_id=raw["youtube_channel_id"],
         vlc_path=Path(raw["vlc_path"]) if "vlc_path" in raw else (_DEFAULT_VLC if _DEFAULT_VLC.exists() else None),
         token_path=Path(raw["token_path"]) if raw.get("token_path") else None,
+        trim_end_card=bool(raw.get("trim_end_card", True)),
     )

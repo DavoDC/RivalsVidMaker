@@ -27,6 +27,7 @@ from clip_sorter import sort_clips
 from config import Config
 from description_writer import fmt_ts, write_description
 from encoder import encode
+from end_card import detect_card_seconds
 from progress import AnimatedTicker
 from menu import pick_action
 from preprocess import preprocess_all
@@ -73,7 +74,7 @@ def _scan_batch(
     running = 0.0
     for clip in batch.clips:
         offsets[clip.name] = running
-        running += clip.duration
+        running += clip.playable_duration
 
     # Scan all clips in parallel - FFmpeg + Tesseract are external processes,
     # so threads give real concurrency. Each clip writes to its own cache file.
@@ -613,7 +614,20 @@ def _duplicate_pairs(config: Config, char_name: str, clips: list[Clip]) -> list[
 def _clone(plan: CompilePlan, name: str) -> Clip:
     """A fresh Clip for apply, so a plan can be applied more than once."""
     src = plan._clips[name]
-    return Clip(path=src.path, duration=src.duration)
+    return Clip(path=src.path, duration=src.duration, trim_end=src.trim_end)
+
+
+def _card_trim(config: Config, clip: Clip, cache_dir: Path) -> float:
+    """Seconds of dark end card to trim from a clip. Probed once per clip, then cached."""
+    hit, entry = clip_cache.cache_load(str(clip.path), str(cache_dir))
+    if hit and entry is not None and "card_seconds" in entry:
+        return float(entry["card_seconds"])
+    card = detect_card_seconds(clip.path, clip.duration, config.ffmpeg)
+    try:
+        clip_cache.cache_save(str(clip.path), str(cache_dir), card_seconds=round(card, 2))
+    except Exception as e:
+        logging.debug("pipeline: could not save card cache for %s: %s", clip.name, e)
+    return card
 
 
 def plan_compile(config: Config, character: Path | str, target_s: float) -> CompilePlan:
@@ -626,8 +640,11 @@ def plan_compile(config: Config, character: Path | str, target_s: float) -> Comp
     """
     folder = _resolve_folder(config, character)
     char_name = folder.name
-    clips = scan_folder(folder, config.ffprobe, protect_recent=0,
-                        cache_dir=clip_cache.character_cache_dir(config.cache_dir, char_name))
+    cache_dir = clip_cache.character_cache_dir(config.cache_dir, char_name)
+    clips = scan_folder(folder, config.ffprobe, protect_recent=0, cache_dir=cache_dir)
+    if config.trim_end_card:
+        for clip in clips:
+            clip.trim_end = _card_trim(config, clip, cache_dir)
     plan = CompilePlan(character=char_name, folder=folder, target_s=target_s,
                        batches=[], duplicates=[], low_value=[])
     batches = make_batches(clips, target_s)
@@ -647,12 +664,12 @@ def plan_compile(config: Config, character: Path | str, target_s: float) -> Comp
             plan_clips.append(PlanClip(
                 name=clip.name,
                 path=clip.path,
-                duration_s=clip.duration,
+                duration_s=clip.playable_duration,
                 start_s=start,
                 tier=tiers.get(clip.name) if batch is first else None,
                 low_value=clip.name in low_names if batch is first else False,
             ))
-            start += clip.duration
+            start += clip.playable_duration
         plan.batches.append(PlanBatch(number=batch.number, duration_s=batch.total_duration, clips=plan_clips))
 
     plan.low_value = [c.name for c in first.clips if c.name in low_names]

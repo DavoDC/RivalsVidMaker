@@ -105,6 +105,9 @@ def encode(
             # ffmpeg concat format requires forward slashes
             fp = str(clip.path).replace("\\", "/")
             f.write(f"file '{fp}'\n")
+            # Trimmed end card: stream copy keeps only the content before the outpoint.
+            if clip.trim_end > 0:
+                f.write(f"outpoint {clip.playable_duration:.3f}\n")
         concat_list = f.name
 
     logging.info("Muxing %s (%s) via stream copy...", out_stem, batch.duration_str)
