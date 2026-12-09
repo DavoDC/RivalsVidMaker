@@ -33,6 +33,7 @@ REQUIRED_MODULES = ("nicegui", "fastapi", "uvicorn", "PIL", "pytesseract", "send
 MIN_PYTHON = (3, 10)
 DROPPED_FLAGS = ("--launch", "--preflight", "--stop", "--status", "--check", "--no-dialog", "--no-browser")
 LAUNCH_TIMEOUT = 40.0
+APP_NAME = "RivalsVidMaker"
 FFMPEG_FIX = ("FFmpeg is missing from dependencies/ffmpeg. Put ffmpeg.exe and ffprobe.exe there, "
               "then press Check again.")
 
@@ -206,13 +207,26 @@ def _taskkill(args: list[str], pid: int) -> None:
         log_line("stop", f"taskkill {' '.join(args)} for pid {pid} failed: {e!r}")
 
 
+def owner_is_ours(port: int) -> bool:
+    """True only when the port owner answers /api/build as this app; a silent or foreign owner is never ours."""
+    try:
+        info = _fetch_build(port)
+    except Exception:
+        return False
+    return isinstance(info, dict) and str(info.get("line", "")).split(" ", 1)[0] == APP_NAME
+
+
 def stop(port: int) -> int:
-    """Stop whatever listens on the port: polite taskkill first, forced after two seconds."""
+    """Stop the port owner only if it answers as this app: polite taskkill first, forced after two seconds.
+    Exit 1, killing nothing, when another program (or a silent one) holds the port."""
     pid = find_listener(port)
     if pid is None:
         _say(f"not running on port {port}")
         return 0
-    log_line("stop", f"WARNING: listener pid {pid} on port {port} not verified as this app; killing it")
+    if not owner_is_ours(port):
+        log_line("stop", f"refused: pid {pid} on port {port} does not answer as {APP_NAME}")
+        _say(f"port {port} is held by pid {pid}, which does not answer as {APP_NAME}; left it running")
+        return 1
     _taskkill(["/PID", str(pid)], pid)
     deadline = time.time() + 2
     while time.time() < deadline and _alive(pid, port):
@@ -350,12 +364,12 @@ def launch(port: int, passthrough: list[str], *, dialog: bool = True, browser: b
            popen=subprocess.Popen, preflight_fn=None, listener=find_listener, stop_fn=None,
            ready=answers, open_browser=_open_url, timeout: float = LAUNCH_TIMEOUT,
            repo_root: Path = REPO_ROOT, python_exe: str | None = None) -> int:
-    """Replace any instance on the port, run preflight, start the server detached and return once it
+    """Replace an old RivalsVidMaker instance on the port (refuse if another program holds it), run preflight, start the server detached and return once it
     answers. The browser opens here, once, on a fresh start only; the server never opens one."""
     root = Path(repo_root)
     replaced = listener(port) is not None
-    if replaced:
-        (stop_fn or stop)(port)
+    if replaced and (stop_fn or stop)(port) == 1:
+        return _fail(f"port {port} is held by another program; pass --port N or stop it", dialog)
     results = (preflight_fn or preflight)(port)
     for r in results:
         if not r.ok and not r.blocking:
