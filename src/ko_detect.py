@@ -44,13 +44,14 @@ _log = logging.getLogger("ko_detect")
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-FFMPEG       = r"C:\Users\David\GitHubRepos\RivalsVidMaker\dependencies\ffmpeg\ffmpeg.exe"
-FFPROBE      = r"C:\Users\David\GitHubRepos\RivalsVidMaker\dependencies\ffmpeg\ffprobe.exe"
+_REPO = Path(__file__).resolve().parents[1]
+FFMPEG       = str(_REPO / "dependencies" / "ffmpeg" / "ffmpeg.exe")
+FFPROBE      = str(_REPO / "dependencies" / "ffmpeg" / "ffprobe.exe")
 TESSERACT    = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-CLIPS_BASE   = r"C:\Users\David\Videos\MarvelRivals\Highlights\THOR"
-CACHE_DIR    = r"C:\Users\David\GitHubRepos\RivalsVidMaker\data\cache\THOR"
-OUTPUT_DIR   = r"C:\Users\David\GitHubRepos\RivalsVidMaker\data"
-GROUND_TRUTH = r"C:\Users\David\Videos\MarvelRivals\Highlights\THOR\vid1_uploaded\THOR_2026-02-06_22-38-56.mp4"
+CLIPS_BASE   = str(Path.home() / "Videos" / "MarvelRivals" / "Highlights" / "THOR")
+CACHE_DIR    = str(_REPO / "data" / "cache" / "THOR")
+OUTPUT_DIR   = str(_REPO / "data")
+GROUND_TRUTH = os.path.join(CLIPS_BASE, "vid1_uploaded", "THOR_2026-02-06_22-38-56.mp4")
 
 pytesseract.pytesseract.tesseract_cmd = TESSERACT
 
