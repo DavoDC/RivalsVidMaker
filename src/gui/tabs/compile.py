@@ -81,6 +81,26 @@ def _closest_row(folder: str, seconds: int) -> None:
         ui.html(progress_bar_html(seconds))
 
 
+def roster(state: dict) -> list[tuple[str, int, bool]]:
+    """Every character with clips as (folder, seconds, ready), the fullest first."""
+    rows = [(c["name"], int(c.get("seconds") or 0), bool(c.get("ready"))) for c in state["clips"]["characters"]]
+    rows = [r for r in rows if r[1] > 0 or r[2]]
+    rows.sort(key=lambda r: r[1], reverse=True)
+    return rows
+
+
+def _roster_row(folder: str, seconds: int, ready: bool, on_plan, busy: bool) -> None:
+    """One character's fill toward the ready length; a ready one also offers Plan video for that character."""
+    tid = view_model.testid("compile-roster", folder)
+    with ui.row().props(f"data-testid={tid}").style(_ROW + "gap:16px;align-items:center;width:100%;flex-wrap:wrap;"):
+        ui.html(f'<div style="width:{NAME_COL}px;flex:none;">' + avatars.name_cell_html(folder) + '</div>')
+        text = f"Ready, {timefmt.duration(seconds)} of clips" if ready else f"{timefmt.duration(seconds)} of {READY_MINUTES}:00"
+        ui.label(text).style(_UI + _NUM + f"color:{tokens.TEXT if ready else tokens.TEXT_DIM};")
+        ui.html(progress_bar_html(seconds))
+        if ready:
+            _button("Plan video", f"plan-{folder}", on_plan, busy)
+
+
 def _default_character(ready: list[str], plan: dict | None) -> str:
     if plan and plan.get("character") in ready:
         return plan["character"]
@@ -162,6 +182,20 @@ def _duplicate_row(dup: dict, actions: dict, busy: bool) -> None:
                        resolution == "drop_one")
 
 
+def _roster_section(state: dict, character, length, reencode, actions: dict, busy: bool) -> None:
+    """Every character's fill, ready ones included, so the tab keeps showing who is close."""
+    def plan_for(folder: str):
+        def go():
+            character.set_value(folder)
+            _call(actions, "plan", folder, int(length.value), bool(reencode.value))
+        return go
+
+    ui.label("Characters").style(
+        f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
+    for folder, seconds, ready in roster(state):
+        _roster_row(folder, seconds, ready, plan_for(folder), busy)
+
+
 def build(source, actions=None) -> None:
     actions = actions or {}
     state = view_model.snapshot(source)
@@ -214,6 +248,7 @@ def build(source, actions=None) -> None:
                         lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)),
                         busy)
     if plan is None:
+        _roster_section(state, character, length, reencode, actions, busy)
         return
 
     reel.motion()
@@ -229,3 +264,4 @@ def build(source, actions=None) -> None:
             f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
         for dup in duplicates:
             _duplicate_row(dup, actions, busy)
+    _roster_section(state, character, length, reencode, actions, busy)

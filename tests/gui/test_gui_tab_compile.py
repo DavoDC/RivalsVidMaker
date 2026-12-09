@@ -310,6 +310,23 @@ def test_plan_video_with_reencode_checked_passes_true():
 
 # ---- empty states --------------------------------------------------------------------------------
 
+def test_roster_lists_ready_and_near_ready_characters_fullest_first():
+    state = view_model.snapshot(_no_job_source("ready"))
+    rows = compile_tab.roster(state)
+    assert [r[1] for r in rows] == sorted((r[1] for r in rows), reverse=True)
+    assert any(r[2] for r in rows) and all(r[1] > 0 or r[2] for r in rows)
+    _html, _props, labels, _buttons = _render(compile_tab.build, _no_job_source("ready"))
+    assert "Characters" in labels
+
+
+def test_ready_roster_row_plans_that_character():
+    state = view_model.snapshot(_no_job_source("ready"))
+    folder = next(f for f, _s, ready in compile_tab.roster(state) if ready)
+    calls = []
+    _click(f"plan-{folder}", _no_job_source("ready"), {"plan": lambda *args: calls.append(args)})
+    assert calls == [(folder, 900, False)]
+
+
 def test_ready_character_without_a_plan_still_offers_compile_and_upload():
     _html, _props, _labels, buttons = _render(compile_tab.build, _no_job_source("ready"))
     assert any(b.text == "Compile video" for b in buttons)

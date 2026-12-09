@@ -98,7 +98,7 @@ Contrast pairs checked by the capture run: `text` on `ground`, `text` on `panel`
 
 The reel strip on the Compile tab: one bar per planned video, the full column width, cut into segments sized by clip length. QUAD, PENTA and HEXA segments are lit in the tier ramp and labelled with the timestamp they get in the description; all other segments are quiet slate (`src/gui/components/reel.py:42-80`). It is the description made visible and the only saturated thing on screen. The Videos tab does not draw a reel yet; a thin version on each Videos row is still to build.
 
-Near-ready characters on the Compile tab each show a thin gold bar, 240 px wide (`src/gui/tabs/compile.py:70`), beside their M:SS of 10:00 text, filled to their share of the ready length and full at 10:00.
+The Compile tab lists every character with clips under a Characters heading, ready ones included (a ready row says Ready and offers Plan video). Each shows a thin gold bar, 240 px wide (`src/gui/tabs/compile.py:70`), beside their M:SS of 10:00 text, filled to their share of the ready length and full at 10:00.
 
 The one motion: when a plan appears or a compile finishes, the lit segments light left to right once, about 600 ms in total (`src/gui/components/reel.py:17-18`). With reduced motion they appear lit at once (`reel.py:25`). The progress bar fill is meant to animate too, but no transition is built yet.
 
