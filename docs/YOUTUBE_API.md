@@ -1,6 +1,7 @@
 # YouTube Publishing -- Research & Design
 
 **Project:** RivalsVidMaker -- Marvel Rivals gameplay compilations
+
 **Last updated:** 2026-05-09
 
 > Note: References to "CVM" throughout legacy sections are old naming (CompilationVidMaker).
@@ -96,8 +97,7 @@ Content-Type: image/jpeg
 
 Request both together. `youtube.upload` alone is **not** sufficient for thumbnails or playlists.
 
-**OAuth flow:** "Installed application" / desktop flow. First run opens browser for consent;
-subsequent runs use stored `token.json`. Handled entirely by `google-api-python-client`.
+**OAuth flow:** "Installed application" / desktop flow. First run opens browser for consent; subsequent runs use stored `token.json`. Handled entirely by `google-api-python-client`.
 
 ### 1.6 API Quota Costs
 
@@ -166,11 +166,7 @@ Responses: `308 Resume Incomplete` (more chunks), `200 OK` (done, body contains 
 
 #### Custom protocol (DO NOT USE for chunk uploads)
 
-Uses `X-Goog-Upload-Protocol: resumable`, `X-Goog-Upload-Command: start/upload/finalize`, and
-`X-Goog-Upload-Offset` on chunks instead of `Content-Range`. Session URI comes back in
-`x-goog-upload-url` header. **If you init with this protocol, chunks MUST also use it.**
-Sending `Content-Range` to a custom-protocol session URI causes the server to abort the SSL
-connection mid-transfer with `[WinError 10053]`.
+Uses `X-Goog-Upload-Protocol: resumable`, `X-Goog-Upload-Command: start/upload/finalize`, and `X-Goog-Upload-Offset` on chunks instead of `Content-Range`. Session URI comes back in `x-goog-upload-url` header. **If you init with this protocol, chunks MUST also use it.** Sending `Content-Range` to a custom-protocol session URI causes the server to abort the SSL connection mid-transfer with `[WinError 10053]`.
 
 ### 2.2 Single-chunk vs chunked upload
 
@@ -181,14 +177,11 @@ connection mid-transfer with `[WinError 10053]`.
 | Single-chunk | No round-trip overhead, simpler code, smooth continuous progress | No resumability -- connection drop = restart from 0 |
 | Chunked (32MB) | Resumable on failure | ~75 round-trips for 2.4GB, same YouTube speed throttle |
 
-For a home connection uploading 2.4GB, single-chunk is a ~10-11 minute uninterrupted request.
-Failures are unlikely on a stable connection. If it fails, just retry -- the resumable session
-init takes <1s.
+For a home connection uploading 2.4GB, single-chunk is a ~10-11 minute uninterrupted request. Failures are unlikely on a stable connection. If it fails, just retry -- the resumable session init takes <1s.
 
 ### 2.3 Upload speed -- YouTube throttles API clients
 
-**Confirmed finding (2026-05-09):** YouTube throttles programmatic API uploads to ~3-4 MB/s.
-This is NOT a client-side bug. Evidence:
+**Confirmed finding (2026-05-09):** YouTube throttles programmatic API uploads to ~3-4 MB/s. This is NOT a client-side bug. Evidence:
 
 - Same file uploads faster in browser (browser clients get higher server-side quota)
 - Initial burst hits ~4 MB/s then throttles to ~0.8-1 MB/s over time
@@ -199,20 +192,13 @@ This is NOT a client-side bug. Evidence:
 
 **For a 2.4GB file:** expect 10-15 minutes regardless of client-side tuning.
 
-**No known workaround** that brings API speed to browser speed. The gap appears to be intentional
-server-side differentiation between browser and API clients.
+**No known workaround** that brings API speed to browser speed. The gap appears to be intentional server-side differentiation between browser and API clients.
 
-**VPS investigation - CLOSED (2026-05-10):** A GCP VPS does not help. The YouTube API throttle
-applies to any OAuth API client regardless of source IP or network proximity to Google. A GCP VM
-calling `videos.insert` lands in the same throttled bucket as a home PC. Home upload is 47.71 Mbps
-(~6 MB/s) - already above the API ceiling, so home bandwidth is not the constraint.
+**VPS investigation - CLOSED (2026-05-10):** A GCP VPS does not help. The YouTube API throttle applies to any OAuth API client regardless of source IP or network proximity to Google. A GCP VM calling `videos.insert` lands in the same throttled bucket as a home PC. Home upload is 47.71 Mbps (~6 MB/s) - already above the API ceiling, so home bandwidth is not the constraint.
 
-The only genuine bypass would have been the old YouTube Studio "Import from Google Drive" feature,
-which triggered a server-side Drive->YouTube copy that never touched the upload API. Google removed
-this feature (present in classic Studio, gone in 2026 modern Studio). No equivalent exists.
+The only genuine bypass would have been the old YouTube Studio "Import from Google Drive" feature, which triggered a server-side Drive->YouTube copy that never touched the upload API. Google removed this feature (present in classic Studio, gone in 2026 modern Studio). No equivalent exists.
 
-**Correct response to the throttle:** schedule uploads to run unattended (overnight). The
-10-15 minute window is fixed; make it invisible rather than trying to eliminate it.
+**Correct response to the throttle:** schedule uploads to run unattended (overnight). The 10-15 minute window is fixed; make it invisible rather than trying to eliminate it.
 
 ### 2.4 Current implementation (uploader.py)
 
@@ -266,9 +252,7 @@ video_id = response.json()["id"]
 
 ### 2.5 Token extraction for direct HTTP calls
 
-The `youtube` service object from `build("youtube", "v3", credentials=creds)` handles auth
-internally for library calls but does not expose the Bearer token for direct HTTP. Extract from
-`token.json` instead:
+The `youtube` service object from `build("youtube", "v3", credentials=creds)` handles auth internally for library calls but does not expose the Bearer token for direct HTTP. Extract from `token.json` instead:
 
 ```python
 token_data = json.loads(TOKEN_PATH.read_text(encoding="utf-8"))
@@ -276,28 +260,21 @@ access_token = token_data.get("token") or token_data.get("access_token")
 auth_header = f"Bearer {access_token}"
 ```
 
-The field name is `"token"` in tokens written by newer google-auth versions and `"access_token"`
-in older ones. Check both.
+The field name is `"token"` in tokens written by newer google-auth versions and `"access_token"` in older ones. Check both.
 
 ### 2.6 Debugging checklist for upload failures
 
-1. **Init response returns `x-goog-upload-url` instead of `Location`** -- you used the custom
-   protocol for init. Switch to standard (remove `X-Goog-Upload-*` headers, add
-   `X-Upload-Content-Length` and `X-Upload-Content-Type`).
+1. **Init response returns `x-goog-upload-url` instead of `Location`** -- you used the custom protocol for init. Switch to standard (remove `X-Goog-Upload-*` headers, add `X-Upload-Content-Length` and `X-Upload-Content-Type`).
 
-2. **SSL/socket abort mid-transfer (`[WinError 10053]`)** -- protocol mismatch (see 2.1).
-   NOT a network issue. Proven by: browser uploads same file without error.
+2. **SSL/socket abort mid-transfer (`[WinError 10053]`)** -- protocol mismatch (see 2.1). NOT a network issue. Proven by: browser uploads same file without error.
 
-3. **401 Unauthorized** -- token expired. Re-authenticate (`python pipeline.py` triggers OAuth
-   flow) or delete `config/token.json` to force fresh login.
+3. **401 Unauthorized** -- token expired. Re-authenticate (`python pipeline.py` triggers OAuth flow) or delete `config/token.json` to force fresh login.
 
-4. **403 Forbidden** -- wrong account (channel ID mismatch) or quota exhausted. Check
-   `validate_channel_id()` output and Google Cloud Console quota usage.
+4. **403 Forbidden** -- wrong account (channel ID mismatch) or quota exhausted. Check `validate_channel_id()` output and Google Cloud Console quota usage.
 
 5. **Slow upload / throttled** -- expected. See 2.3. Not a bug.
 
-6. **`ValueError: No token in token.json`** -- token file written by older auth version uses
-   `access_token` key, newer uses `token`. The extractor in uploader.py checks both.
+6. **`ValueError: No token in token.json`** -- token file written by older auth version uses `access_token` key, newer uses `token`. The extractor in uploader.py checks both.
 
 ---
 
@@ -341,8 +318,7 @@ def draw_outlined_text(draw, pos, text, font, fill, outline_color, outline_width
     draw.text(pos, text, font=font, fill=fill)
 ```
 
-**Best thumbnail frame:** The frame where the highest kill tier was detected (Penta/Hexa > Quad).
-Output at exactly **1280x720** to match YouTube's recommended thumbnail size.
+**Best thumbnail frame:** The frame where the highest kill tier was detected (Penta/Hexa > Quad). Output at exactly **1280x720** to match YouTube's recommended thumbnail size.
 
 ---
 
