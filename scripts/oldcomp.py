@@ -42,7 +42,8 @@ def _run_all(a) -> int:
             Path(a.root) / (stem + ".mp4"), stem, ch,
             oldcomp_extract.plan_for_stem(a.meta, stem, ch)["plan"], a.staging,
             a.ffmpeg or cfg.ffmpeg, [a.root, a.meta, cfg.archive_path]),
-        gate=lambda: oldcomp_gate.gate_all(a.root, a.meta, a.staging, version))
+        gate=lambda: oldcomp_gate.gate_all(a.root, a.meta, a.staging, version,
+                                           archive=getattr(a, "archive", None) or cfg.archive_path))
     for s in out["skipped_no_character"]:
         print(f"skipped (no known hero in stem): {s}")
     print(oldcomp_gate.format_report(out["gate"]), end="")
