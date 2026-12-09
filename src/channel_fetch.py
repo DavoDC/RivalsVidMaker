@@ -20,8 +20,8 @@ from oldcomp_guard import assert_outside_oldcomp
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 YT_DLP = REPO_ROOT / "dependencies" / "yt-dlp.exe"
-OLDCOMP_ROOT = Path(r"C:\Users\David\Videos\MarvelRivals\OldCompilations")
-OLDCOMP_META_DEFAULT = Path(r"C:\Users\David\Videos\MarvelRivals\OldCompilationsMeta")
+OLDCOMP_ROOT = Path.home() / "Videos" / "MarvelRivals" / "OldCompilations"
+OLDCOMP_META_DEFAULT = Path.home() / "Videos" / "MarvelRivals" / "OldCompilationsMeta"
 CHANNEL_URL = "https://www.youtube.com/@dave369_/videos"
 
 PRINT_FORMAT = "%(id)s\t%(title)s\t%(duration)s"

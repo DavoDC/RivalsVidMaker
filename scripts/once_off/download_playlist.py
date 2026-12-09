@@ -18,7 +18,7 @@ from pathlib import Path
 
 YTDLP_PATH = Path(__file__).parent.parent / "dependencies" / "yt-dlp.exe"
 FFMPEG_DIR = Path(__file__).parent.parent / "dependencies" / "ffmpeg"
-OUTPUT_DIR = Path(r"C:\Users\David\Videos\MarvelRivals\OldCompilations")
+OUTPUT_DIR = Path.home() / "Videos" / "MarvelRivals" / "OldCompilations"
 PLAYLIST_URL = "https://youtube.com/playlist?list=PLMGEiDlepOBXeW6gsniLnAcg1OaCZmy_W"
 
 # ---------------------------------------------------------------------------

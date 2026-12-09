@@ -19,9 +19,9 @@ import oldcomp_match  # noqa: E402
 import oldcomp_runall  # noqa: E402
 import oldcomp_scan  # noqa: E402
 
-DEFAULT_STAGING = r"C:\Users\David\Videos\MarvelRivals\OldCompilationsStaging"
-DEFAULT_ROOT = r"C:\Users\David\Videos\MarvelRivals\OldCompilations"
-DEFAULT_META = r"C:\Users\David\Videos\MarvelRivals\OldCompilationsMeta"
+DEFAULT_STAGING = str(Path.home() / "Videos" / "MarvelRivals" / "OldCompilationsStaging")
+DEFAULT_ROOT = str(Path.home() / "Videos" / "MarvelRivals" / "OldCompilations")
+DEFAULT_META = str(Path.home() / "Videos" / "MarvelRivals" / "OldCompilationsMeta")
 
 
 def _run_all(a) -> int:

@@ -8,6 +8,7 @@ compilation is absent (it is only ever read).
 import glob
 import os
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -297,7 +298,7 @@ def test_real_ffmpeg_synthetic_banner(tmp_path):
     assert 1.8 <= res["events"][0]["ts"] <= 2.6
 
 
-AWAKENS = glob.glob(r"C:\Users\David\Videos\MarvelRivals\OldCompilations\2026-03-17_THOR AWAKENS*")
+AWAKENS = glob.glob(str(Path.home() / "Videos" / "MarvelRivals" / "OldCompilations" / "2026-03-17_THOR AWAKENS*"))
 
 
 @pytest.mark.skipif(not (AWAKENS and _ffmpeg_ok()), reason="AWAKENS compilation absent")
