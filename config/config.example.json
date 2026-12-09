@@ -5,7 +5,7 @@
   "ffmpeg_path": "dependencies\\ffmpeg",
   "tesseract_path": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
   "cache_dir": "data\\cache",
-  "min_batch_seconds": 600,
+  "min_batch_seconds": 900,
   "target_batch_seconds": 900,
   "protect_recent_clips": 5,
   "state_path": "data/state.json",

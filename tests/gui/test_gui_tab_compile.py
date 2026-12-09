@@ -24,7 +24,7 @@ ROW_PREFIXES = ("plan-clip-", "plan-dup-")
 BAD_CHARS = (chr(0x00B7), chr(0x2013), chr(0x2014))
 LIT = ("QUAD", "PENTA", "HEXA")
 NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
-NO_CHARACTER_COPY = "Compile needs 10 minutes of clips for one character. Scan for KOs on the Clips tab to count them."
+NO_CHARACTER_COPY = "Compile needs 15 minutes of clips for one character. Scan for KOs on the Clips tab to count them."
 
 
 class _Source(FixtureSource):
@@ -326,6 +326,23 @@ def test_compile_and_upload_appear_only_once_a_plan_is_held():
     assert any(b.text == "Compile video" for b in buttons)
 
 
+def test_every_roster_row_has_a_status_pill_and_a_plan_button_greyed_until_ready():
+    state = view_model.snapshot(_no_job_source("ready"))
+    rows = compile_tab.roster(state)
+    elements = _page_elements(compile_tab.build, _no_job_source("ready"))
+    assert len(_marked(elements, "roster-status")) == len(rows)
+    plans = [e for e in elements if isinstance(e, ui.button)
+             and any(str(m).startswith("plan-") for m in (getattr(e, "_markers", None) or []))]
+    assert len(plans) == len(rows)
+    disabled = [e for e in plans if "disable" in e._props]
+    assert len(disabled) == sum(1 for r in rows if not r[2])
+
+
+def test_pill_words_are_ready_and_filling():
+    _h, _p, labels, _b = _render(compile_tab.build, _no_job_source("ready"))
+    assert "Ready" in labels and "Filling" in labels
+
+
 def test_no_plan_names_the_next_action():
     _html, _props, labels, _buttons = _render(compile_tab.build, _no_job_source("ready"))
     assert NOTHING_TO_CHOOSE in labels
@@ -366,19 +383,19 @@ def test_closest_on_the_ready_fixture_carries_seconds():
 
 
 def test_ready_fraction_is_the_share_of_the_ready_length_capped_at_one():
-    assert compile_tab.ready_fraction(300) == 0.5
+    assert compile_tab.ready_fraction(450) == 0.5
     assert compile_tab.ready_fraction(1350) == 1.0
     assert compile_tab.ready_fraction(0) == 0.0
 
 
 def test_progress_bar_fill_is_the_share_and_the_value_is_capped_at_the_ready_length():
     bar = compile_tab.progress_bar_html(540)
-    assert "width:90.0%" in bar
+    assert "width:60.0%" in bar
     assert 'aria-valuenow="540"' in bar
-    assert 'aria-valuemax="600"' in bar
+    assert 'aria-valuemax="900"' in bar
     full = compile_tab.progress_bar_html(1350)
     assert "width:100.0%" in full
-    assert 'aria-valuenow="600"' in full
+    assert 'aria-valuenow="900"' in full
 
 
 def test_progress_track_keeps_a_fixed_width_so_flex_rows_cannot_collapse_it():
@@ -395,7 +412,7 @@ def test_empty_state_lists_closest_characters_as_progress():
     assert NO_CHARACTER_COPY in labels
     ready_text = f"of {compile_tab.READY_MINUTES}:00"
     progress = [text for text in labels if text.endswith(ready_text)]
-    assert progress == ["22:30 of 10:00", "9:00 of 10:00", "6:40 of 10:00"]
+    assert progress == ["22:30 of 15:00", "9:00 of 15:00", "6:40 of 15:00"]
     assert "Squirrel Girl" in html and "Black Widow" in html and "Iron Man" in html
     assert "Hulk" not in html
     assert html.count('role="progressbar"') == 3

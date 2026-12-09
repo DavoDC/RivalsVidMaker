@@ -74,10 +74,10 @@ class TestLoad:
         config = load(cfg_path)
         assert config.target_batch_seconds == 900
 
-    def test_min_batch_seconds_defaults_to_600(self, tmp_path):
+    def test_min_batch_seconds_defaults_to_900(self, tmp_path):
         cfg_path = write_config(tmp_path, MINIMAL_CONFIG)
         config = load(cfg_path)
-        assert config.min_batch_seconds == 600
+        assert config.min_batch_seconds == 900
 
     def test_missing_file_raises_file_not_found(self, tmp_path):
         with pytest.raises(FileNotFoundError, match="config.json not found"):

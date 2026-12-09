@@ -17,10 +17,10 @@ from gui.tabs import heading
 
 PAINTS_ROWS = True
 
-STATUS_COL = 130        # the status text cell's fixed width, so every row's bar and text line up
-BUTTON_COL = 120        # the action cell's fixed width, empty on rows with no action
+STATUS_COL = 120        # the status text cell's fixed width, so every row's bar and text line up
+PILL_COL = 90           # the status pill cell's fixed width
 NAME_COL = 220          # the near-ready name cell's fixed width, so the time labels and bars line up across rows
-READY_MINUTES = 10      # a character is ready with one batch of this much clip time (config min_batch_seconds)
+READY_MINUTES = 15      # a character is ready with one full video of clip time (config min_batch_seconds, 900)
 DEFAULT_MINUTES = 15    # the default video length, about fifteen minutes (DESIGN.md section 7)
 NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
 NO_CHARACTER_COPY = (f"Compile needs {READY_MINUTES} minutes of clips for one character. "
@@ -78,6 +78,14 @@ def _closest_row(folder: str, seconds: int) -> None:
             _UI + _NUM + f"color:{tokens.TEXT_DIM};width:{STATUS_COL}px;flex:none;")
 
 
+def _status_pill(ready: bool) -> None:
+    """The row's state as a word in a small outlined chip: Ready (gold) or Filling (dim). The word, not the colour, says which."""
+    colour = tokens.TIER_QUAD if ready else tokens.TEXT_DIM
+    ui.label("Ready" if ready else "Filling").style(
+        _UI + f"display:inline-block;padding:2px {tokens.SPACE_8}px;border:1px solid {colour if ready else tokens.LINE};"
+        f"border-radius:2px;color:{colour};").mark("roster-status")
+
+
 def roster(state: dict) -> list[tuple[str, int, bool]]:
     """Every character with clips as (folder, seconds, ready), the fullest first."""
     rows = [(c["name"], int(c.get("seconds") or 0), bool(c.get("ready"))) for c in state["clips"]["characters"]]
@@ -92,12 +100,12 @@ def _roster_row(folder: str, seconds: int, ready: bool, on_plan, busy: bool) -> 
     with ui.row().props(f"data-testid={tid}").style(_ROW + "gap:16px;align-items:center;width:100%;flex-wrap:wrap;"):
         ui.html(f'<div style="width:{NAME_COL}px;flex:none;">' + avatars.name_cell_html(folder) + '</div>')
         ui.html(progress_bar_html(seconds))
-        text = f"Ready, {timefmt.duration(seconds)}" if ready else f"{timefmt.duration(seconds)} of {READY_MINUTES}:00"
-        ui.label(text).style(_UI + _NUM + f"color:{tokens.TEXT if ready else tokens.TEXT_DIM};"
-                             f"width:{STATUS_COL}px;flex:none;")
-        with ui.element("div").style(f"width:{BUTTON_COL}px;flex:none;"):
-            if ready:
-                _button("Plan video", f"plan-{folder}", on_plan, busy)
+        ui.label(f"{timefmt.duration(seconds)} of {READY_MINUTES}:00").style(
+            _UI + _NUM + f"color:{tokens.TEXT if ready else tokens.TEXT_DIM};width:{STATUS_COL}px;flex:none;")
+        with ui.element("div").style(f"width:{PILL_COL}px;flex:none;"):
+            _status_pill(ready)
+        # Plan video is always here so the columns never shift; it is greyed until the character is ready.
+        _button("Plan video", f"plan-{folder}", on_plan, busy or not ready)
 
 
 def _decisions(plan: dict) -> dict:

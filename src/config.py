@@ -59,7 +59,7 @@ def load(path: Path = Path("config/config.json")) -> Config:
         tesseract=Path(
             raw.get("tesseract_path", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
         ),
-        min_batch_seconds=int(raw.get("min_batch_seconds", 600)),
+        min_batch_seconds=int(raw.get("min_batch_seconds", 900)),
         target_batch_seconds=int(raw.get("target_batch_seconds", 900)),
         protect_recent_clips=int(raw.get("protect_recent_clips", 5)),
         state_path=Path(raw.get("state_path", "data/state.json")),
