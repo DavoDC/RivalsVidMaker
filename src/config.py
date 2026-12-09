@@ -50,6 +50,7 @@ def load(path: Path = Path("config/config.json")) -> Config:
     _ffkit = Path(__file__).resolve().parent.parent.parent / "ffkit"
     if _ffkit.exists():
         ffmpeg_dir = _ffkit / "dependencies" / "ffmpeg"
+    _vlc = Path(raw["vlc_path"]) if raw.get("vlc_path") else _DEFAULT_VLC
     return Config(
         clips_path=clips_path,
         output_path=Path(raw["output_path"]),
@@ -67,7 +68,7 @@ def load(path: Path = Path("config/config.json")) -> Config:
         force_rescan_cache=bool(raw.get("force_rescan_cache", False)),
         use_pass2_scanner=bool(raw.get("use_pass2_scanner", False)),
         youtube_channel_id=raw["youtube_channel_id"],
-        vlc_path=Path(raw["vlc_path"]) if "vlc_path" in raw else (_DEFAULT_VLC if _DEFAULT_VLC.exists() else None),
+        vlc_path=_vlc if _vlc.exists() else None,
         token_path=Path(raw["token_path"]) if raw.get("token_path") else None,
         trim_end_card=bool(raw.get("trim_end_card", True)),
     )

@@ -140,6 +140,25 @@ class TestLoad:
         config = load(cfg_path)
         assert config.target_batch_seconds == 1200
 
+    def test_vlc_path_missing_on_disk_is_none(self, tmp_path):
+        missing = tmp_path / "missing" / "vlc.exe"
+        cfg = load(write_config(tmp_path, {**MINIMAL_CONFIG, "vlc_path": str(missing)}))
+        assert cfg.vlc_path is None
+
+    def test_vlc_path_existing_file_is_kept(self, tmp_path):
+        vlc = tmp_path / "vlc.exe"
+        vlc.write_bytes(b"")
+        cfg = load(write_config(tmp_path, {**MINIMAL_CONFIG, "vlc_path": str(vlc)}))
+        assert cfg.vlc_path == vlc
+
+    def test_vlc_path_empty_is_none(self, tmp_path, monkeypatch):
+        # Empty falls back to the default VLC location; pin that default to a
+        # missing file so the test does not depend on VLC being installed.
+        import config as config_module
+        monkeypatch.setattr(config_module, "_DEFAULT_VLC", tmp_path / "no-vlc.exe")
+        cfg = load(write_config(tmp_path, {**MINIMAL_CONFIG, "vlc_path": ""}))
+        assert cfg.vlc_path is None
+
 
 def test_example_config_covers_every_key_config_py_reads():
     root = Path(__file__).resolve().parents[1]
