@@ -17,10 +17,11 @@ from gui.tabs import heading
 
 PAINTS_ROWS = True
 
+STATUS_COL = 130        # the status text cell's fixed width, so every row's bar and text line up
+BUTTON_COL = 120        # the action cell's fixed width, empty on rows with no action
 NAME_COL = 220          # the near-ready name cell's fixed width, so the time labels and bars line up across rows
 READY_MINUTES = 10      # a character is ready with one batch of this much clip time (config min_batch_seconds)
 DEFAULT_MINUTES = 15    # the default video length, about fifteen minutes (DESIGN.md section 7)
-LENGTH_MINUTES = (10, 15, 20)
 NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
 NO_CHARACTER_COPY = (f"Compile needs {READY_MINUTES} minutes of clips for one character. "
                      "Scan for KOs on the Clips tab to count them.")
@@ -72,8 +73,9 @@ def _closest_row(folder: str, seconds: int) -> None:
     tid = view_model.testid("compile-closest", folder)
     with ui.row().props(f"data-testid={tid}").style(_ROW + "gap:16px;align-items:center;width:100%;flex-wrap:wrap;"):
         ui.html(f'<div style="width:{NAME_COL}px;flex:none;">' + avatars.name_cell_html(folder) + '</div>')
-        ui.label(f"{timefmt.duration(seconds)} of {READY_MINUTES}:00").style(_UI + _NUM + f"color:{tokens.TEXT_DIM};")
         ui.html(progress_bar_html(seconds))
+        ui.label(f"{timefmt.duration(seconds)} of {READY_MINUTES}:00").style(
+            _UI + _NUM + f"color:{tokens.TEXT_DIM};width:{STATUS_COL}px;flex:none;")
 
 
 def roster(state: dict) -> list[tuple[str, int, bool]]:
@@ -89,11 +91,13 @@ def _roster_row(folder: str, seconds: int, ready: bool, on_plan, busy: bool) -> 
     tid = view_model.testid("compile-roster", folder)
     with ui.row().props(f"data-testid={tid}").style(_ROW + "gap:16px;align-items:center;width:100%;flex-wrap:wrap;"):
         ui.html(f'<div style="width:{NAME_COL}px;flex:none;">' + avatars.name_cell_html(folder) + '</div>')
-        text = f"Ready, {timefmt.duration(seconds)} of clips" if ready else f"{timefmt.duration(seconds)} of {READY_MINUTES}:00"
-        ui.label(text).style(_UI + _NUM + f"color:{tokens.TEXT if ready else tokens.TEXT_DIM};")
         ui.html(progress_bar_html(seconds))
-        if ready:
-            _button("Plan video", f"plan-{folder}", on_plan, busy)
+        text = f"Ready, {timefmt.duration(seconds)}" if ready else f"{timefmt.duration(seconds)} of {READY_MINUTES}:00"
+        ui.label(text).style(_UI + _NUM + f"color:{tokens.TEXT if ready else tokens.TEXT_DIM};"
+                             f"width:{STATUS_COL}px;flex:none;")
+        with ui.element("div").style(f"width:{BUTTON_COL}px;flex:none;"):
+            if ready:
+                _button("Plan video", f"plan-{folder}", on_plan, busy)
 
 
 def _decisions(plan: dict) -> dict:
@@ -171,10 +175,10 @@ def _duplicate_row(dup: dict, actions: dict, busy: bool) -> None:
                        resolution == "drop_one")
 
 
-def _roster_section(state: dict, length, reencode, actions: dict, busy: bool) -> None:
+def _roster_section(state: dict, actions: dict, busy: bool) -> None:
     """Every character's fill, ready ones included; a ready row's Plan video starts the flow for that character."""
     def plan_for(folder: str):
-        return lambda: _call(actions, "plan", folder, int(length.value), bool(reencode.value))
+        return lambda: _call(actions, "plan", folder, DEFAULT_MINUTES * 60)
 
     ui.label("Characters").style(
         f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
@@ -197,18 +201,10 @@ def build(source, actions=None) -> None:
             _closest_row(folder, seconds)
         return
 
-    # The roster is the way in: the length and re-encode choices sit on one quiet line above it.
-    with ui.row().style("align-items:flex-end;gap:16px;width:100%;flex-wrap:wrap;"):
-        length = ui.select(options={m * 60: f"{m} minutes" for m in LENGTH_MINUTES},
-                           value=DEFAULT_MINUTES * 60, label="Length")             .props("dark").mark("compile-length").style("min-width:160px;")
-        reencode = ui.checkbox(REENCODE_LABEL, value=False).mark("compile-reencode")
-        if busy:
-            for control in (length, reencode):
-                control.props("disable").style(_FADED)
-
+    # The roster is the way in; the video length is the fixed default and the options appear with the plan.
     if plan is None:
         ui.label(NOTHING_TO_CHOOSE).style(_BODY)
-        _roster_section(state, length, reencode, actions, busy)
+        _roster_section(state, actions, busy)
         return
 
     batches = plan.get("batches") or []
@@ -217,11 +213,14 @@ def build(source, actions=None) -> None:
         ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
                  f"{_plural(clip_count, 'clip')}.").style(_BODY)
         with ui.row().style("align-items:center;gap:16px;flex-wrap:wrap;"):
+            reencode = ui.checkbox(REENCODE_LABEL, value=False).mark("compile-reencode")
             upload = ui.checkbox(UPLOAD_LABEL, value=True).mark("compile-upload")
             if busy:
-                upload.props("disable").style(_FADED)
+                for control in (reencode, upload):
+                    control.props("disable").style(_FADED)
             _button("Compile video", "compile-video",
-                    lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value)),
+                    lambda: _call(actions, "compile", plan.get("nonce"), _decisions(plan), bool(upload.value),
+                                          bool(reencode.value)),
                     busy, _FILLED)
 
     reel.motion()
@@ -237,4 +236,4 @@ def build(source, actions=None) -> None:
             f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
         for dup in duplicates:
             _duplicate_row(dup, actions, busy)
-    _roster_section(state, length, reencode, actions, busy)
+    _roster_section(state, actions, busy)

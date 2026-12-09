@@ -39,7 +39,7 @@ The rows marked missing or partial in the parity table below. Deferred past the 
 | Compile a new video, pick character | Compile tab: Plan video on the character's row | built |
 | Low-value clip: include or recycle | Compile plan rows: Keep, Recycle | built |
 | Low-value clip: view in VLC | "Open in player" | missing |
-| Video length | Compile tab: target length | built |
+| Video length | Fixed 15 minutes (settings tab planned) | built |
 | Make video? | Compile video button | built |
 | Duplicates | Keep both, Drop one | built |
 | Delete token and sign in again | Videos tab: Sign in to YouTube again | built |
@@ -51,6 +51,6 @@ The rows marked missing or partial in the parity table below. Deferred past the 
 | Uncompile | Videos tab: Restore clips, Danger mode | built |
 | Browse the archive | Archive tab | built |
 | Quit | Header Quit: stops when idle, names the running job when busy | built |
-| `--force` | Compile: Re-encode even if it exists | built |
+| `--force` | Compile tab: Re-encode, shown with Compile video | built |
 | `--cleanup --dry-run` | Every plan view | built |
 | `--dry-run` | Plan video without Compile | built |

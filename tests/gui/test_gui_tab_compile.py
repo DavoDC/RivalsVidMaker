@@ -268,34 +268,31 @@ def _marked(elements, marker):
     return [e for e in elements if marker in (getattr(e, "_markers", None) or [])]
 
 
-def test_pickers_use_the_dark_field_style_so_their_labels_read_on_the_ground():
-    elements = _page_elements(compile_tab.build, FixtureSource("ready"))
-    for marker in ("compile-length",):
-        picker = next(e for e in _marked(elements, marker) if isinstance(e, ui.select))
-        assert "dark" in picker._props, f"{marker} needs the dark prop to read on the dark ground"
-
-
-def test_plan_video_row_calls_plan_with_character_length_and_reencode_flag():
+def test_plan_video_row_calls_plan_with_character_and_the_default_length():
     calls = []
     _click("plan-THOR", _no_job_source("ready"), {"plan": lambda *args: calls.append(("plan",) + args)})
-    assert calls == [("plan", "THOR", 900, False)]
+    assert calls == [("plan", "THOR", 900)]
 
 
-def test_plan_video_with_reencode_checked_passes_true():
+def test_no_length_or_reencode_options_before_a_plan_is_held():
+    elements = _page_elements(compile_tab.build, _no_job_source("ready"))
+    assert _marked(elements, "compile-length") == [] and _marked(elements, "compile-reencode") == []
+
+
+def test_reencode_sits_with_compile_video_and_is_passed_to_compile():
     calls = []
 
     def root():
-        compile_tab.build(_no_job_source("ready"), {"plan": lambda *a: calls.append(a)})
+        compile_tab.build(FixtureSource("plan"), {"compile": lambda *a: calls.append(a)})
 
     async def run():
         async with user_simulation(root) as user:
             await user.open("/")
-            box = next(iter(user.find(marker="compile-reencode").elements))
-            box.set_value(True)
-            user.find(marker="plan-THOR").click()
+            next(iter(user.find(marker="compile-reencode").elements)).set_value(True)
+            user.find(marker="compile-video").click()
 
     asyncio.run(run())
-    assert calls == [("THOR", 900, True)]
+    assert calls and calls[0][3] is True
 
 
 def test_no_top_character_picker_or_top_plan_button():
@@ -319,7 +316,7 @@ def test_ready_roster_row_plans_that_character():
     folder = next(f for f, _s, ready in compile_tab.roster(state) if ready)
     calls = []
     _click(f"plan-{folder}", _no_job_source("ready"), {"plan": lambda *args: calls.append(args)})
-    assert calls == [(folder, 900, False)]
+    assert calls == [(folder, 900)]
 
 
 def test_compile_and_upload_appear_only_once_a_plan_is_held():
@@ -425,7 +422,7 @@ def test_compile_video_calls_compile_with_nonce_and_decisions():
     decisions = {c["name"]: c["decision"] for b in plan["batches"] for c in b["clips"]}
     calls = []
     _click("compile-video", FixtureSource("plan"),
-           {"compile": lambda nonce, decided, upload: calls.append((nonce, decided, upload))})
+           {"compile": lambda nonce, decided, upload, reencode: calls.append((nonce, decided, upload))})
     assert calls == [("fixture-plan-nonce", decisions, True)]
 
 

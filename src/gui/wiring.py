@@ -179,20 +179,20 @@ class Actions:
 
     # compile tab
 
-    def _plan(self, character: str, length_s, reencode) -> None:
+    def _plan(self, character: str, length_s, reencode=False) -> None:
         token, plan = bridge.plan_compile(self.config, character, float(length_s))
         self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
         _toast(f"Planned video for {character}.")
         _refresh("/tab/compile")
 
-    def _compile(self, nonce: str, decisions: dict, upload: bool = True) -> None:
+    def _compile(self, nonce: str, decisions: dict, upload: bool = True, reencode=None) -> None:
         held = self._held.get("compile_plan")
         if held is None or held["nonce"] != nonce:
             raise bridge.Refused(STALE)
         # The held decisions are the source of truth: the page shows them, so they win over the page's values.
         merged = dict(decisions or {})
         merged.update(_decisions(held))
-        bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"],
+        bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"] if reencode is None else bool(reencode),
                        upload=bool(upload))
         self._held.pop("compile_plan", None)
         _toast("Compiling video." if upload else "Compiling video. It will not be uploaded.", "info")
