@@ -288,6 +288,24 @@ def _scan_frames(frames: list[tuple[float, str]], debug: bool, stop_early: bool 
     }
 
 
+CLIP_DETECTOR = "ncc"   # scan_clip detector: "ncc" (about 10x faster, matched all 144 archive filenames) or "ocr"
+
+
+def _scan_clip_ncc(clip_path: str) -> dict | None:
+    """scan_clip's result shape from the NCC long-video scan. Raises when NCC cannot run, so the caller falls back."""
+    with tempfile.TemporaryDirectory(prefix="ko_ncc_") as ckpt:
+        scan = scan_video(clip_path, checkpoint_dir=ckpt, resume=False, detector="ncc")
+    if scan.get("detector") not in (None, "ncc"):
+        raise RuntimeError(f"NCC fell back to {scan.get('detector')}")
+    events = scan.get("events") or []
+    if not events:
+        return None
+    max_event = max(events, key=lambda e: TIER_RANK.get(e["tier"], 0))
+    last_active = max((t for t, tier in scan.get("timeline", []) if tier), default=events[-1]["ts"])
+    return {"tier": max_event["tier"], "start_ts": events[0]["ts"], "max_ts": max_event["ts"],
+            "end_ts": last_active + 1.0, "events": events}
+
+
 def scan_clip(
     clip_path: str,
     debug: bool = False,
@@ -321,6 +339,15 @@ def scan_clip(
 
     t_scan_start = time.perf_counter()
     clip_dur = get_duration(clip_path)
+    if CLIP_DETECTOR == "ncc" and not use_pass2:
+        try:
+            result = _scan_clip_ncc(clip_path)
+        except Exception as e:                           # NCC unusable for this clip: OCR below, never a failure
+            _log.warning("scan_clip: NCC failed for %s (%s); using OCR", clip_path, e)
+        else:
+            cache_save(clip_path, result, clip_duration=clip_dur,
+                       scan_time=time.perf_counter() - t_scan_start, scan_pass=1)
+            return result
     tmpdir = tempfile.mkdtemp(prefix="ko_")
     try:
         # Pass 1: fast sweep
