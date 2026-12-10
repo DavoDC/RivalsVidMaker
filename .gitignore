@@ -50,5 +50,6 @@ data/test_*.mp4
 data/logs/*.txt
 
 # YouTube OAuth credentials - never commit these
+config/config.json
 config/token.json
 config/client_secret_*.json
