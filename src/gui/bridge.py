@@ -21,6 +21,7 @@ import clip_sorter
 import cleanup as engine_cleanup
 import pipeline as engine_pipeline
 import preprocess
+from publish_info import read_publish_info
 import state
 import uploader
 from send2trash import send2trash
@@ -257,3 +258,8 @@ def sign_in(runner: jobs.JobRunner, config) -> dict:
         ctx.summary("Signed in to YouTube.")
 
     return runner.start("sign_in", "Sign in to YouTube", job)
+
+
+def publish_info(config, folder_name: str) -> dict | None:
+    """What to paste into YouTube Studio for one output folder, read from the files the compile wrote."""
+    return read_publish_info(config.output_path / folder_name, folder_name)

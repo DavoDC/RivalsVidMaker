@@ -26,7 +26,7 @@ Double-click `scripts/gui.bat` and the RivalsVidMaker window opens in your brows
 1. **Play and save.** Press save on a highlight in Marvel Rivals; clips land in your Highlights folder.
 2. **Clips tab:** sort new clips into one folder per character and scan them for multi-kills.
 3. **Compile tab:** press Plan video on a ready character to see exactly which clips make each 15-minute video and where the big kills land. Compile video then appears to build it, and you can upload it in the same step if you like. Each video opens on its best clip, and the dark end card at the end of every clip is trimmed.
-4. **Videos tab:** open it on YouTube, mark it live, then clean up: Quad+ clips go to the archive, the rest to the recycle bin.
+4. **Videos tab:** each new video has a "Title, description and clips to paste into YouTube Studio" panel with Copy buttons for the file path, title, description (timestamps included) and the clip list in video order. It is read from the output folder, so it is still there after a reload or restart, and it goes away once you mark the video live. Then open it on YouTube, mark it live, and clean up: Quad+ clips go to the archive, the rest to the recycle bin.
 
 Prefer a terminal? `scripts/run.bat` opens an arrow-key menu with the same workflow.
 

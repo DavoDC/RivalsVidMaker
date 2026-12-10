@@ -487,3 +487,27 @@ def test_module_paints_rows_and_imports_neither_bridge_nor_jobs():
         source = inspect.getsource(module)
         assert "import bridge" not in source and "from gui import bridge" not in source
         assert "import jobs" not in source and "from gui import jobs" not in source
+
+
+# ---- publish panel: paste-ready fields for YouTube Studio ----------------------------------------
+
+_INFO = {"title": "THOR vid1", "description": "A line\n\n0:00 - 0:05 = Quad Kill", "timestamps": "0:00 - 0:05 = Quad Kill",
+         "clips": ["b.mp4", "a.mp4"], "video_path": "C:/out/THOR_vid1/THOR_vid1.mp4"}
+
+
+def test_encoded_row_shows_copy_buttons_in_video_order():
+    actions = {"publish_info": lambda slug: _INFO}
+    elements = _session(_no_job("upload_failed"), actions)
+    markers = {m for e in elements for m in (getattr(e, "_markers", None) or [])}
+    slug = "thor_vid1"
+    for key in ("copy-video", "copy-title", "copy-description", "copy-clips"):
+        assert f"{key}-{slug}" in markers
+    texts = [e.text for e in elements if isinstance(e, ui.label)]
+    assert "1. b.mp4\n2. a.mp4" in texts
+
+
+def test_no_panel_without_the_action_or_info():
+    for actions in (None, {"publish_info": lambda slug: None}):
+        elements = _session(_no_job("upload_failed"), actions)
+        markers = {m for e in elements for m in (getattr(e, "_markers", None) or [])}
+        assert not any(m.startswith("copy-") for m in markers)

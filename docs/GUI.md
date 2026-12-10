@@ -50,6 +50,7 @@ The rows marked missing or partial in the parity table below. Deferred past the 
 | Retry YouTube upload | Videos tab: Upload | built, retry path unverified |
 | Clean up | Videos tab: Clean up, plan then apply | built |
 | Is this video live? | Videos tab: Mark as live | built |
+| Paste title and description into YouTube Studio | Videos tab: Copy buttons on each unlive video | built |
 | Uncompile | Videos tab: Restore clips, Danger mode | built |
 | Browse the archive | Archive tab | built |
 | Quit | Header Quit: stops when idle, names the running job when busy | built |

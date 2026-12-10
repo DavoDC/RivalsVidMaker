@@ -566,9 +566,12 @@ def test_fixture_stand_in_toasts_every_key_and_never_calls_the_bridge(monkeypatc
     seen = 0
     for tab in ("clips", "compile", "videos"):
         for name, action in stand_in.for_tab(tab).items():
+            if name == "publish_info":
+                assert action("THOR") is None  # a read, not an action: no toast
+                continue
             action("THOR", 900, True)
             seen += 1
-    assert seen == sum(len(names) for names in wiring.TAB_ACTIONS.values())
+    assert seen == sum(len(names) for names in wiring.TAB_ACTIONS.values()) - 1
     assert {text for text, _kind in fake_ui.notes} == {"Fixture: nothing is written."}
     assert fake_ui.paths == []
     assert stand_in.held_plans() == {}
@@ -629,7 +632,7 @@ def test_every_tab_has_exactly_the_keys_the_tabs_call(actions):
     assert set(wiring.TAB_ACTIONS["clips"]) == {"sort", "scan", "keep", "recycle"}
     assert set(wiring.TAB_ACTIONS["compile"]) == {"plan", "compile", "keep", "recycle", "keep_both", "drop_one"}
     assert set(wiring.TAB_ACTIONS["videos"]) == {"upload", "mark_live", "plan_cleanup", "apply_cleanup",
-                                                 "sign_in", "restore"}
+                                                 "sign_in", "restore", "publish_info"}
     for tab, names in wiring.TAB_ACTIONS.items():
         assert set(actions.for_tab(tab)) == set(names)
 

@@ -25,6 +25,7 @@ CLEANED_NOTE = "Cleaned up. Clips moved to the archive."
 SIGN_IN_LABEL = "Sign in to YouTube again"
 RESTORE_LABEL = "Restore clips"
 DANGER_LABEL = "Danger mode"
+PUBLISH_LABEL = "Title, description and clips to paste into YouTube Studio"
 OPEN_LABEL = "Open on YouTube"
 UPLOAD_LABEL = "Upload to YouTube"
 MARK_LIVE_LABEL = "Mark as live"
@@ -126,6 +127,33 @@ def _set_restore(slot, folder: dict, actions: dict, busy: bool, on: bool) -> Non
         _restore_controls(slot, folder, actions, busy)
 
 
+def _copy(text: str, what: str) -> None:
+    ui.clipboard.write(text)
+    ui.notify(f"Copied {what}.")
+
+
+def _copy_block(label: str, text: str, marker: str, lines: int = 0) -> None:
+    """One paste-ready field: a label, a Copy button and the text itself (selectable)."""
+    with ui.row().style("align-items:center;gap:12px;"):
+        ui.label(label).style(_UI + "font-weight:600;")
+        ui.button("Copy", on_click=lambda: _copy(text, label.lower())) \
+            .props("no-caps outline dense").classes("rvm-button").mark(marker)
+    ui.label(text).style(_UI + _DIM + "white-space:pre-wrap;word-break:break-word;user-select:text;")
+
+
+def _publish_panel(slug: str, info: dict) -> None:
+    """Everything to paste into YouTube Studio for one video. Read from the folder, so it survives a reload."""
+    with ui.expansion(PUBLISH_LABEL).props("dense").mark(f"publish-{slug}").style("width:100%;"):
+        with ui.column().style("gap:8px;width:100%;"):
+            if info.get("video_path"):
+                _copy_block("Video file", info["video_path"], f"copy-video-{slug}")
+            _copy_block("Title", info["title"], f"copy-title-{slug}")
+            _copy_block("Description", info["description"], f"copy-description-{slug}")
+            if info.get("clips"):
+                order = "\n".join(f"{i}. {name}" for i, name in enumerate(info["clips"], 1))
+                _copy_block("Clips in video order", order, f"copy-clips-{slug}")
+
+
 def _folder_row(folder: dict, actions: dict, busy: bool, restore_slots: list) -> None:
     with ui.column().props(f"data-testid={folder['testid']}").style(_ROW + "gap:8px;width:100%;"):
         with ui.row().style("gap:16px;align-items:center;width:100%;flex-wrap:wrap;"):
@@ -135,6 +163,10 @@ def _folder_row(folder: dict, actions: dict, busy: bool, restore_slots: list) ->
             ui.label(_plural(int(folder.get("clips") or 0), "clip")).style(_UI + _NUM)
             ui.label(f"{int(folder.get('quad_plus') or 0)} {QUAD_LABEL}").style(_UI + _NUM)
             _stage_actions(folder, actions, busy)
+        if folder["stage"] in ("encoded", "uploaded") and actions.get("publish_info"):
+            info = actions["publish_info"](folder["slug"])
+            if info:
+                _publish_panel(folder["slug"], info)
         if folder["stage"] in RESTORABLE:
             slot = ui.row().style("gap:16px;align-items:center;width:100%;flex-wrap:wrap;")
             restore_slots.append((slot, folder))

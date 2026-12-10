@@ -22,7 +22,7 @@ from gui import bridge, jobs
 TAB_ACTIONS = {
     "clips": ("sort", "scan", "keep", "recycle"),
     "compile": ("plan", "compile", "keep", "recycle", "keep_both", "drop_one"),
-    "videos": ("upload", "mark_live", "plan_cleanup", "apply_cleanup", "sign_in", "restore"),
+    "videos": ("upload", "mark_live", "plan_cleanup", "apply_cleanup", "sign_in", "restore", "publish_info"),
 }
 STALE = "This plan is no longer valid. Make the plan again."
 NO_PLAN = "No plan is held. Make a plan first."
@@ -145,9 +145,13 @@ class Actions:
                         "recycle": self._recycle, "keep_both": self._keep_both, "drop_one": self._drop_one},
             "videos": {"upload": self._upload, "mark_live": self._mark_live,
                        "plan_cleanup": self._plan_cleanup, "apply_cleanup": self._apply_cleanup,
-                       "sign_in": self._sign_in, "restore": self._restore},
+                       "sign_in": self._sign_in, "restore": self._restore,
+                       "publish_info": self._publish_info},
         }
         return {name: _guarded(fn) for name, fn in table[tab].items()}
+
+    def _publish_info(self, slug: str):
+        return bridge.publish_info(self.config, slug)
 
     # clips tab
 
@@ -316,6 +320,8 @@ class FixtureActions:
 
     def for_tab(self, tab: str) -> dict:
         table = {name: self._stand_in for name in TAB_ACTIONS[tab]}
+        if tab == "videos":
+            table["publish_info"] = lambda *_: None  # nothing is written, nothing to show
         if tab == "clips" and self.runner is not None:
             table["sort"] = _guarded(self._fake_sort)
             table["scan"] = _guarded(self._fake_scan)
