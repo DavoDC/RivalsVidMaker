@@ -7,7 +7,7 @@
 
 For each fixture it starts `python -m gui --fixture NAME` on a spare port, drives ONE headless Chrome with
 a fresh temporary profile over the DevTools protocol, and for every tab and width writes <name>.png and
-<name>.dom.html under data/captures/<scenario>/ (gitignored). A visit FAILS when the page logs an [app-error],
+<name>.dom.html under data/captures/<scenario>/ (gitignored). Each scenario folder also gets manifest.json (build sha, dirty flag, time, and the shots this run wrote); a png not listed there is from an older run. A visit FAILS when the page logs an [app-error],
 shows the error banner (or has none, meaning the page never ran), has no build line in the footer, lacks the
 FIXTURE banner in a fixture run, has an empty tab, did not select the requested tab, scrolls horizontally,
 or shows undefined / NaN / Traceback in its visible text.
@@ -30,9 +30,10 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
-from gui import fixtures, tabdefs, ui_check
+from gui import build_info, fixtures, tabdefs, ui_check
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -376,6 +377,12 @@ def capture(browser, base, outdir, tabs, widths, fixture=None, eval_js=None):
             if not png.exists() or png.stat().st_size == 0:
                 problems.append("no screenshot was written")
             results[name] = problems
+    info = build_info.describe()
+    manifest = {"sha": info["sha"], "dirty": info["dirty"],
+                "written": datetime.now().isoformat(timespec="seconds"),
+                "shots": sorted(name + ".png" for name in results)}
+    (outdir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    _say("  manifest %s" % (outdir / "manifest.json"))
     return results
 
 
