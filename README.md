@@ -42,7 +42,7 @@ Prefer a terminal? `scripts/run.bat` opens an arrow-key menu with the same workf
 
 ## Get started
 
-One-time setup takes about ten minutes (Python, Tesseract and your folder paths): see [docs/SETUP.md](docs/SETUP.md).
+One-time setup takes about ten minutes (Python, Tesseract and your folder paths): see [docs/SETUP.md](docs/SETUP.md). Where the time goes, measured per stage: [docs/SPEED.md](docs/SPEED.md).
 
 ## Licence
 
