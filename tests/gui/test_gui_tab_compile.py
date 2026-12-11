@@ -92,6 +92,7 @@ def _click(marker, source, actions):
         async with user_simulation(root) as user:
             await user.open("/")
             user.find(marker=marker).click()
+            await asyncio.sleep(0.05)  # async handlers (Plan video) run as background tasks; let them finish
 
     asyncio.run(run())
 
@@ -317,6 +318,18 @@ def test_ready_roster_row_plans_that_character():
     calls = []
     _click(f"plan-{folder}", _no_job_source("ready"), {"plan": lambda *args: calls.append(args)})
     assert calls == [(folder, 900)]
+
+
+def test_every_plan_video_button_is_busy_and_faded_while_a_plan_runs():
+    def planning(data):
+        data["job"] = None
+        data["planning"] = {"character": "THOR"}
+    elements = _page_elements(compile_tab.build, _Source("ready", planning))
+    plans = [e for e in elements if isinstance(e, ui.button) and e.text == "Plan video"]
+    assert plans
+    for button in plans:
+        assert button._props.get("disable"), "Plan video should be disabled while a plan runs"
+        assert "0.45" in str(button._style), "Plan video should be faded while a plan runs"
 
 
 def test_compile_and_upload_appear_only_once_a_plan_is_held():

@@ -5,6 +5,9 @@ call and returns plans built by hand under tmp_path; gui.wiring.ui is replaced b
 records toasts and navigations. The real bridge.Refused and jobs.Busy classes are used so the
 error texts are the ones the page shows.
 """
+import asyncio
+import logging
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -140,6 +143,11 @@ def cleanup_plan(tmp_path, include_video=False):
         skipped=("THOR_c2_QUAD.mp4",), snapshot=frozenset())
 
 
+def run_plan(compile_tab, *args):
+    """Plan runs off the event loop, so a test drives its coroutine to the end with asyncio.run."""
+    asyncio.run(compile_tab["plan"](*args))
+
+
 @pytest.fixture
 def config(tmp_path):
     root = tmp_path / "rvm"
@@ -216,17 +224,17 @@ def test_clips_keep_is_a_toast_only(actions, fake_bridge, fake_ui):
 
 
 def test_compile_plan_passes_the_length_in_seconds_and_stores_the_plan(actions, fake_bridge, fake_ui):
-    actions.for_tab("compile")["plan"]("THOR", 900, True)
+    run_plan(actions.for_tab("compile"), "THOR", 900, True)
     name, args, _ = fake_bridge.calls[0]
     assert name == "plan_compile"
     assert args[1] == "THOR" and args[2] == 900
-    assert fake_ui.notes == [("Planned video for THOR.", "positive")]
-    assert fake_ui.paths == ["/tab/compile"]
+    assert fake_ui.notes == [("Planning video for THOR...", "info"), ("Planned video for THOR.", "positive")]
+    assert fake_ui.paths == ["/tab/compile", "/tab/compile"]
 
 
 def test_compile_submits_the_nonce_with_merged_decisions_and_the_reencode_flag(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, True)
+    run_plan(compile_tab, "THOR", 900, True)
     token = actions.held_plans()["compile_plan"]["nonce"]
     compile_tab["recycle"]("THOR_b_KO.mp4")
     passed = {"THOR_a_KO.mp4": "keep", "THOR_b_KO.mp4": "keep", "THOR_c_QUAD.mp4": "keep"}
@@ -241,7 +249,7 @@ def test_compile_submits_the_nonce_with_merged_decisions_and_the_reencode_flag(a
 
 def test_compile_with_upload_off_passes_false_and_toasts_the_no_upload_line(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     token = actions.held_plans()["compile_plan"]["nonce"]
     compile_tab["compile"](token, {}, False)
     name, args, kwargs = fake_bridge.calls[-1]
@@ -252,7 +260,7 @@ def test_compile_with_upload_off_passes_false_and_toasts_the_no_upload_line(acti
 
 def test_compile_clears_the_held_plan_after_a_start(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     token = actions.held_plans()["compile_plan"]["nonce"]
     compile_tab["compile"](token, {})
     assert fake_ui.notes[-1] == ("Compiling video.", "info")
@@ -261,7 +269,7 @@ def test_compile_clears_the_held_plan_after_a_start(actions, fake_bridge, fake_u
 
 def test_compile_refuses_a_nonce_that_is_not_the_held_plan(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["compile"]("not-the-plan", {})
     assert not any(c[0] == "compile" for c in fake_bridge.calls)
     assert fake_ui.notes[-1][1] == "negative"
@@ -270,7 +278,7 @@ def test_compile_refuses_a_nonce_that_is_not_the_held_plan(actions, fake_bridge,
 
 def test_compile_keep_both_and_drop_one_record_decisions_on_the_view(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["drop_one"]("THOR_a_KO.mp4", "THOR_b_KO.mp4")
     decisions = {c["name"]: c["decision"] for b in actions.held_plans()["compile_plan"]["batches"]
                  for c in b["clips"]}
@@ -284,7 +292,7 @@ def test_compile_keep_both_and_drop_one_record_decisions_on_the_view(actions, fa
 
 def test_compile_drop_one_leaves_the_second_clip_in_highlights_and_records_the_pair(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["drop_one"]("THOR_a_KO.mp4", "THOR_b_KO.mp4")
     held = actions.held_plans()["compile_plan"]
     decisions = {c["name"]: c["decision"] for b in held["batches"] for c in b["clips"]}
@@ -296,7 +304,7 @@ def test_compile_drop_one_leaves_the_second_clip_in_highlights_and_records_the_p
 
 def test_compile_keep_both_records_the_pair_resolution(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["drop_one"]("THOR_a_KO.mp4", "THOR_b_KO.mp4")
     compile_tab["keep_both"]("THOR_a_KO.mp4", "THOR_b_KO.mp4")
     held = actions.held_plans()["compile_plan"]
@@ -307,7 +315,7 @@ def test_compile_keep_both_records_the_pair_resolution(actions, fake_bridge, fak
 
 def test_compile_duplicate_actions_refuse_a_pair_not_in_the_plan(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["keep_both"]("THOR_x.mp4", "THOR_y.mp4")
     assert fake_ui.notes[-1] == ("That pair is not in this plan.", "negative")
     compile_tab["drop_one"]("THOR_y.mp4", "THOR_x.mp4")
@@ -317,7 +325,7 @@ def test_compile_duplicate_actions_refuse_a_pair_not_in_the_plan(actions, fake_b
 
 def test_compile_keep_and_recycle_refuse_a_clip_not_in_the_plan(actions, fake_bridge, fake_ui):
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["recycle"]("THOR_nope.mp4")
     assert fake_ui.notes[-1][1] == "negative"
     assert "THOR_nope.mp4" in fake_ui.notes[-1][0]
@@ -432,9 +440,9 @@ def test_every_real_job_start_toast_is_info(actions, fake_bridge, fake_ui, confi
     clips["scan"]()
     clips["recycle"]("THOR_clip1_KO.mp4")
     compile_tab = actions.for_tab("compile")
-    compile_tab["plan"]("THOR", 900, True)
+    run_plan(compile_tab, "THOR", 900, True)
     compile_tab["compile"](actions.held_plans()["compile_plan"]["nonce"], {})
-    compile_tab["plan"]("THOR", 900, False)
+    run_plan(compile_tab, "THOR", 900,False)
     compile_tab["compile"](actions.held_plans()["compile_plan"]["nonce"], {}, False)
     videos = actions.for_tab("videos")
     videos["upload"]("THOR_FEB_2026")
@@ -449,10 +457,73 @@ def test_every_real_job_start_toast_is_info(actions, fake_bridge, fake_ui, confi
 
 def test_instant_actions_keep_the_positive_kind(actions, fake_bridge, fake_ui):
     actions.for_tab("clips")["keep"]("THOR_clip1_KO.mp4")
-    actions.for_tab("compile")["plan"]("THOR", 900, True)
+    run_plan(actions.for_tab("compile"), "THOR", 900, True)
     actions.for_tab("compile")["keep"]("THOR_a_KO.mp4")
     actions.for_tab("videos")["mark_live"]("THOR_FEB_2026")
-    assert [kind for _text, kind in fake_ui.notes] == ["positive"] * 4
+    assert [kind for _text, kind in fake_ui.notes] == ["positive", "info", "positive", "positive", "positive"]
+
+
+# ----- Plan video runs off the event loop, shows busy while it runs, and survives errors -----
+
+def _blocking_plan(fake_bridge, gate):
+    """A plan_compile that waits on gate in its worker thread, so a test can run the loop meanwhile."""
+    def plan_compile(config, character, target_s):
+        fake_bridge._record("plan_compile", (config, character, target_s), {})
+        assert gate.wait(5), "the test never released the plan"
+        return fake_bridge._token(), compile_plan(fake_bridge.tmp, character)
+    return plan_compile
+
+
+def test_plan_leaves_the_event_loop_responsive_while_it_runs(actions, fake_bridge, fake_ui, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(fake_bridge, "plan_compile", _blocking_plan(fake_bridge, gate))
+
+    async def scenario():
+        planning = asyncio.ensure_future(actions.for_tab("compile")["plan"]("THOR", 900, False))
+        ticks = 0
+        for _ in range(20):
+            await asyncio.sleep(0.005)
+            ticks += 1
+        still_planning = not planning.done()
+        gate.set()
+        await planning
+        return ticks, still_planning
+
+    ticks, still_planning = asyncio.run(scenario())
+    assert still_planning and ticks == 20
+    assert fake_ui.notes[0] == ("Planning video for THOR...", "info")
+
+
+def test_a_raising_plan_shows_a_plain_error_toast_logs_detail_and_clears_busy(actions, fake_bridge, fake_ui,
+                                                                             caplog):
+    fake_bridge.fail["plan_compile"] = RuntimeError("ffmpeg exited 1: moov atom not found")
+    with caplog.at_level(logging.ERROR):
+        run_plan(actions.for_tab("compile"), "THOR", 900, False)
+    assert fake_ui.notes[-1] == ("Could not plan the video for THOR. The details are in the log.", "negative")
+    assert "moov atom" not in fake_ui.notes[-1][0]
+    assert any("moov atom" in str(r.exc_info and r.exc_info[1]) for r in caplog.records)
+    assert "planning" not in actions.held_plans()
+    assert "compile_plan" not in actions.held_plans()
+
+
+def test_a_second_plan_while_one_runs_is_ignored(actions, fake_bridge, fake_ui, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(fake_bridge, "plan_compile", _blocking_plan(fake_bridge, gate))
+
+    async def scenario():
+        compile_tab = actions.for_tab("compile")
+        first = asyncio.ensure_future(compile_tab["plan"]("THOR", 900, False))
+        await asyncio.sleep(0.01)
+        await compile_tab["plan"]("IRON", 900, False)
+        assert actions.held_plans()["planning"] == {"character": "THOR"}
+        gate.set()
+        await first
+
+    asyncio.run(scenario())
+    assert fake_bridge.names().count("plan_compile") == 1
+    assert ("Planning video for IRON...", "info") not in fake_ui.notes
+    assert actions.held_plans()["compile_plan"]["character"] == "THOR"
+    assert "planning" not in actions.held_plans()
 
 
 # ----- refusals and errors become negative toasts with their text ---------------------
@@ -491,7 +562,7 @@ def test_a_folder_not_marked_live_is_a_negative_toast(actions, fake_bridge, fake
 # ----- plan view dicts match what view_model accepts ----------------------------------
 
 def test_held_compile_plan_is_accepted_by_view_model(actions, fake_bridge, fake_ui):
-    actions.for_tab("compile")["plan"]("THOR", 900, False)
+    run_plan(actions.for_tab("compile"), "THOR", 900,False)
     shown = view_model._compile(actions.held_plans()["compile_plan"])["plan"]
     assert shown["character"] == "THOR"
     assert shown["target_s"] == 900.0
@@ -653,7 +724,7 @@ def test_wired_source_injects_held_plans_only_when_one_is_held(actions, fake_bri
     runner = jobs.JobRunner(tmp_path / "jobs.json")
     wired = gui_main.WiredSource(_StubSource({"activity": []}), runner, actions)
     assert "compile_plan" not in wired.read()
-    actions.for_tab("compile")["plan"]("THOR", 900, False)
+    run_plan(actions.for_tab("compile"), "THOR", 900,False)
     data = wired.read()
     assert data["compile_plan"]["character"] == "THOR"
     assert "cleanup_plan" not in data
@@ -705,8 +776,8 @@ def test_mark_live_repaints_the_page_in_place_and_keeps_its_toast(actions, fake_
 def test_plan_repaints_the_page_in_place_and_does_not_navigate(actions, fake_bridge, fake_ui, monkeypatch):
     client = FakeClient()
     monkeypatch.setattr(wiring, "_client_repaint", lambda: client.repaint)
-    actions.for_tab("compile")["plan"]("THOR", 900, True)
-    assert client.repaints == 1
+    run_plan(actions.for_tab("compile"), "THOR", 900, True)
+    assert client.repaints == 2  # once when planning starts (buttons busy), once when it ends
     assert fake_ui.paths == []
 
 

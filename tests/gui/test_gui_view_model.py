@@ -21,7 +21,7 @@ SRC_FILE = Path(view_model.__file__).resolve()
 
 TOP_KEYS = {
     "schema", "generated_at", "stale", "poll_interval", "boot_id", "build", "fixture",
-    "job", "summary", "clips", "compile", "videos", "archive", "activity",
+    "job", "planning", "summary", "clips", "compile", "videos", "archive", "activity",
     "config_problems", "notices",
 }
 

@@ -12,13 +12,17 @@ named by their string values, which cleanup.py defines.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import functools
+import inspect
+import logging
 
 from nicegui import ui
 
 from gui import bridge, jobs
 
+log = logging.getLogger("rvm.gui.wiring")
 TAB_ACTIONS = {
     "clips": ("sort", "scan", "keep", "recycle"),
     "compile": ("plan", "compile", "keep", "recycle", "keep_both", "drop_one"),
@@ -26,6 +30,7 @@ TAB_ACTIONS = {
 }
 STALE = "This plan is no longer valid. Make the plan again."
 NO_PLAN = "No plan is held. Make a plan first."
+PLAN_FAILED = "Could not plan the video for {character}. The details are in the log."
 FIXTURE_TEXT = "Fixture: nothing is written."
 # cleanup.py FATE_ARCHIVE, by value
 ARCHIVE_FATE = "archive"
@@ -63,16 +68,31 @@ def _refresh(path: str) -> None:
         ui.navigate.to(path)
 
 
+def _report(e: Exception) -> None:
+    if isinstance(e, jobs.Busy):
+        _toast(f"{e.running_title} is still running. Wait for it to finish, then try again.", "negative")
+    else:
+        _toast(str(e) or "Something went wrong.", "negative")
+
+
 def _guarded(fn):
-    """Run one action. A Busy, Refused, FolderNotConfirmed or engine error becomes a negative toast."""
+    """Run one action. A Busy, Refused, FolderNotConfirmed or engine error becomes a negative toast.
+    A coroutine action is awaited under the same rule."""
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def run_async(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except Exception as e:
+                _report(e)
+        return run_async
+
     @functools.wraps(fn)
     def run(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except jobs.Busy as e:
-            _toast(f"{e.running_title} is still running. Wait for it to finish, then try again.", "negative")
         except Exception as e:
-            _toast(str(e) or "Something went wrong.", "negative")
+            _report(e)
     return run
 
 
@@ -183,11 +203,24 @@ class Actions:
 
     # compile tab
 
-    def _plan(self, character: str, length_s, reencode=False) -> None:
-        token, plan = bridge.plan_compile(self.config, character, float(length_s))
-        self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
-        _toast(f"Planned video for {character}.")
+    async def _plan(self, character: str, length_s, reencode=False) -> None:
+        """The engine's plan runs in a worker thread so the page keeps answering. While it runs the
+        held "planning" key marks the Plan video buttons busy; a second plan meanwhile is ignored."""
+        if "planning" in self._held:
+            return
+        self._held["planning"] = {"character": character}
+        _toast(f"Planning video for {character}...", "info")
         _refresh("/tab/compile")
+        try:
+            token, plan = await asyncio.to_thread(bridge.plan_compile, self.config, character, float(length_s))
+            self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
+            _toast(f"Planned video for {character}.")
+        except Exception:
+            log.exception("planning the video for %s failed", character)
+            _toast(PLAN_FAILED.format(character=character), "negative")
+        finally:
+            self._held.pop("planning", None)
+            _refresh("/tab/compile")
 
     def _compile(self, nonce: str, decisions: dict, upload: bool = True, reencode=None) -> None:
         held = self._held.get("compile_plan")

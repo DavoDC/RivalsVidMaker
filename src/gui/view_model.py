@@ -212,6 +212,7 @@ def snapshot(source, job: dict | None = None, plans: dict | None = None, history
         "build": build_info.line(),
         "fixture": data.get("fixture"),
         "job": _job(job if job is not None else data.get("job")),
+        "planning": data.get("planning"),
         "summary": _summary(data, rows),
         "clips": {
             "characters": [{

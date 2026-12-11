@@ -7,6 +7,7 @@ does nothing otherwise. The real wiring comes in a later task, so this module im
 """
 from __future__ import annotations
 
+import inspect
 from html import escape
 
 from nicegui import ui
@@ -183,15 +184,30 @@ def _duplicate_row(dup: dict, actions: dict, busy: bool) -> None:
                        resolution == "drop_one")
 
 
+async def _call_plan(actions: dict, folder: str, seconds: int) -> None:
+    """The plan action is a coroutine in the real wiring and a plain call in the fixture stand-in."""
+    action = actions.get("plan")
+    if action is None:
+        return
+    result = action(folder, seconds)
+    if inspect.isawaitable(result):
+        await result
+
+
 def _roster_section(state: dict, actions: dict, busy: bool) -> None:
-    """Every character's fill, ready ones included; a ready row's Plan video starts the flow for that character."""
+    """Every character's fill, ready ones included; a ready row's Plan video starts the flow for that character.
+    While a plan runs (state["planning"]) every Plan video button is busy."""
+    planning = state.get("planning") is not None
+
     def plan_for(folder: str):
-        return lambda: _call(actions, "plan", folder, DEFAULT_MINUTES * 60)
+        async def on_plan() -> None:
+            await _call_plan(actions, folder, DEFAULT_MINUTES * 60)
+        return on_plan
 
     ui.label("Characters").style(
         f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
     for folder, seconds, ready in roster(state):
-        _roster_row(folder, seconds, ready, plan_for(folder), busy)
+        _roster_row(folder, seconds, ready, plan_for(folder), busy or planning)
 
 
 def build(source, actions=None) -> None:
