@@ -171,7 +171,8 @@ def test_footer_css_is_fixed_bottom_left_above_every_tab():
 
 
 def test_body_reserves_room_under_the_fixed_footer():
-    assert re.search(r"body\{[^}]*padding-bottom:32px", theme.HEAD_HTML)
+    # The reserve moved from body to .q-page (border-box, inside the 100vh box) so tabs do not overflow.
+    assert re.search(r"\.q-page\{[^}]*box-sizing:border-box[^}]*padding-bottom:32px", theme.HEAD_HTML)
 
 
 def test_fixture_banner_absent_outside_fixture_mode():

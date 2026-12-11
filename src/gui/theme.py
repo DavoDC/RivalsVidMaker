@@ -9,7 +9,7 @@ from gui import tokens
 _CSS = """
   :root{color-scheme:dark;}
   html,body{background:@@GROUND@@;color:@@TEXT@@;margin:0;}
-  body{font-family:@@FONT_STACK@@;font-size:@@SIZE_BODY@@px;line-height:1.4;padding-bottom:@@SPACE_32@@px;}
+  body{font-family:@@FONT_STACK@@;font-size:@@SIZE_BODY@@px;line-height:1.4;}
   .num{font-variant-numeric: tabular-nums;}
   .rvm-dim{color:@@TEXT_DIM@@;}
   @layer theme{.q-btn.disabled,.q-btn[disabled]{opacity:0.6 !important;}}
@@ -57,6 +57,7 @@ _CSS = """
   .rvm-footer{position:fixed;left:@@SPACE_24@@px;bottom:@@SPACE_8@@px;z-index:8000;white-space:nowrap;
     font-size:@@SIZE_FINE@@px;color:@@TEXT_DIM@@;}
   .nicegui-content{padding:0 !important;gap:0 !important;}
+  .q-page{box-sizing:border-box;padding-bottom:@@SPACE_32@@px;}
   table{width:100%;}
   table th,table td{padding-left:@@SPACE_12@@px !important;padding-right:@@SPACE_12@@px !important;}
   @media (prefers-reduced-motion: reduce){
