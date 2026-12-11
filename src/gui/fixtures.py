@@ -120,6 +120,9 @@ _UNSORTED = [
     clip("BLACK_WIDOW_2026-07-11_09-30-10.mp4", protected=True),
 ]
 
+_HELD_THOR = [clip(f"THOR_2026-07-{1 + i // 10:02d}_{9 + i % 10:02d}-00-00.mp4", protected=True)
+              for i in range(30)]  # thirty locked THOR clips, each on its own capture hour
+
 _LOW_VALUE = [
     {"name": "SQUIRREL_GIRL_2026-07-02_11-00-00.mp4", "character": "SQUIRREL GIRL",
      "tier_or_none": None, "size_mb": 4.2},
@@ -241,6 +244,8 @@ SCENARIOS = {
         character("SQUIRREL GIRL", 4, 9.0, tier_counts={"KO": 3}),
         character("BLACK WIDOW", 3, 6.5, tier_counts={"KO": 2}),
         character("HULK", 1, 2.0, tier_counts={"KO": 1})]),
+    "held_five": _scenario("held_five", characters=[_THOR, _IRON, _SQUIRREL], unsorted=_HELD_THOR[:5]),
+    "held_thirty": _scenario("held_thirty", characters=[_THOR, _IRON, _SQUIRREL], unsorted=_HELD_THOR),
 }
 
 DESCRIPTIONS = {
@@ -261,6 +266,8 @@ DESCRIPTIONS = {
     "busy_refused": "a request was refused because a job is already running",
     "interrupted": "past jobs ended as interrupted",
     "near_ready": "characters with clips but none ready to compile",
+    "held_five": "five locked THOR clips, one character with a held chip on the Clips tab",
+    "held_thirty": "thirty locked THOR clips, the longest held list the chip expands",
 }
 
 

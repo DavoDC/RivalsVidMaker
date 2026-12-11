@@ -23,6 +23,7 @@ SECTION_11 = [
     "empty", "fresh_intake", "needs_decision", "ready", "plan", "scanning",
     "encoding", "upload_failed", "awaiting_live", "cleanup_plan", "huge_archive",
     "long_names", "stale", "config_broken", "busy_refused", "interrupted", "near_ready",
+    "held_five", "held_thirty",
 ]
 
 REQUIRED_KEYS = {
@@ -127,7 +128,7 @@ def _strings(value):
 
 def test_fixture_catalogue_matches_section_11():
     assert set(fixtures.SCENARIOS) == set(SECTION_11)
-    assert len(SECTION_11) == 17
+    assert len(SECTION_11) == 19
 
 
 @pytest.mark.parametrize("name", SECTION_11)

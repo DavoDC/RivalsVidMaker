@@ -58,7 +58,7 @@ def _render(builder, source, actions=None):
 def _state_ids(source):
     snap = view_model.snapshot(source)["clips"]
     ids = set()
-    for key in ("characters", "unsorted", "low_value"):
+    for key in ("characters", "low_value"):
         ids |= {row["testid"] for row in snap[key]}
     return ids
 
@@ -232,11 +232,11 @@ def test_idle_leaves_the_buttons_enabled_and_shows_no_busy_label():
 
 # ---- character table --------------------------------------------------------------------------
 
-def test_table_rows_carry_testids_and_the_five_columns():
+def test_table_rows_carry_testids_and_the_six_columns():
     rows = view_model.snapshot(FixtureSource("needs_decision"))["clips"]["characters"]
     html = clips.table_html(rows)
     assert {t for t in TESTID.findall(html) if t.startswith("clip-char-")} == {r["testid"] for r in rows}
-    for heading in ("Character", "Clips", "Length", "Scanned", "Best"):
+    for heading in ("Character", "Clips", "Length", "Scanned", "Best", "Held"):
         assert re.search(f">{heading}(<span[^>]*></span>|<span[^>]*>.</span>)?</th>", html)
 
 
@@ -277,18 +277,6 @@ def test_minutes_past_an_hour_read_as_hours_minutes_seconds():
     html = clips.table_html([row])
     assert ">2:30:00</td>" in html
     assert ">150:00</td>" not in html
-
-
-def test_table_and_root_list_fill_their_column():
-    table = [e for e in _page_elements(clips.build, FixtureSource("needs_decision"))
-             if isinstance(e, ui.html) and "<table" in e.content]
-    roots = [e for e in _page_elements(clips.build, FixtureSource("fresh_intake"))
-             if isinstance(e, ui.html) and "clip-root-" in e.content]
-    assert table and roots
-    assert "width:100%" in table[0].content
-    for element in table + roots:
-        assert element._style.get("width") == "100%"
-    assert "width:100%" in clips._root_html(view_model.snapshot(FixtureSource("fresh_intake"))["clips"]["unsorted"])
 
 
 def test_best_cell_is_empty_without_a_tier():
@@ -342,33 +330,6 @@ def test_table_names_from_data_are_escaped():
 
 
 # ---- root list and decision panel ------------------------------------------------------------
-
-def test_root_list_marks_protected_rows_with_one_kept_line_above_the_rows():
-    html, _props, _labels, _buttons = _render(clips.build, FixtureSource("fresh_intake"))
-    assert "Kept in place" not in html
-    assert html.count(clips.ROOT_NOTE) == 1
-    assert "kept: in the game's recent list" not in html
-
-
-def test_root_list_kept_line_appears_once_for_two_protected_rows():
-    rows = [
-        {"testid": "clip-root-a", "name": "THOR_2026-11-18_00-42-48.mp4", "protected": True, "recognised": True,
-         "character": "THOR", "date": "18/11/2026", "time": "12:42am"},
-        {"testid": "clip-root-b", "name": "THOR_2026-11-18_00-50-01.mp4", "protected": True, "recognised": True,
-         "character": "THOR", "date": "18/11/2026", "time": "12:50am"},
-    ]
-    html = clips._root_html(rows)
-    assert html.count(clips.ROOT_NOTE) == 1
-    assert html.index(clips.ROOT_NOTE) < html.index('data-testid="clip-root-a"')
-
-
-def test_root_list_names_have_no_quotes_around_them():
-    rows = [{"testid": "clip-root-a", "name": "THOR_2026-11-18_00-42-48.mp4", "protected": False, "recognised": True,
-             "character": "THOR", "date": "18/11/2026", "time": "12:42am"}]
-    html = clips._root_html(rows)
-    assert "&quot;" not in html and ">&quot;" not in html and '>"' not in html
-    assert 'title="THOR_2026-11-18_00-42-48.mp4"' in html
-
 
 def test_decision_panel_is_absent_when_low_value_is_empty():
     html, props, labels, _buttons = _render(clips.build, FixtureSource("fresh_intake"))
@@ -472,117 +433,6 @@ def test_summary_with_only_unrecognised_clips_is_just_that_sentence():
     assert clips.summary_text(only) == "2 have a name Sort cannot read."
 
 
-def test_root_list_marks_unrecognised_rows_with_the_unreadable_note():
-    rows = [
-        {"testid": "clip-root-x", "name": "random.mp4", "protected": False, "recognised": False,
-         "character": None, "date": None, "time": None},
-        {"testid": "clip-root-y", "name": "junk.mp4", "protected": True, "recognised": False,
-         "character": None, "date": None, "time": None},
-        {"testid": "clip-root-z", "name": "THOR_2026-11-18_00-42-48.mp4", "protected": False, "recognised": True,
-         "character": "THOR", "date": "18/11/2026", "time": "12:42am"},
-    ]
-    html = clips._root_html(rows)
-    assert html.count(clips.UNREADABLE_NOTE) == 2
-    assert "Sort cannot read this name." in html
-    assert html.count(clips.ROOT_NOTE) == 1
-    assert html.index(clips.ROOT_NOTE) < html.index('data-testid="clip-root-x"')  # the kept line leads the list
-    junk = html.split('data-testid="clip-root-y"')[1].split('data-testid="clip-root-z"')[0]
-    assert clips.UNREADABLE_NOTE in junk
-    recognised = html.split('data-testid="clip-root-z"')[1]
-    assert clips.UNREADABLE_NOTE not in recognised
-
-
-def _root_row(testid, name, **over):
-    row = {"testid": testid, "name": name, "protected": False, "recognised": True,
-           "character": "THOR", "date": "18/11/2026", "time": "12:42am"}
-    row.update(over)
-    return row
-
-
-def test_root_list_is_a_table_with_character_date_and_time_headers():
-    html = clips._root_html([_root_row("clip-root-a", "THOR_2026-11-18_00-42-48.mp4")])
-    assert "<table" in html
-    for head in ("Character", "Date", "Time"):
-        assert f">{head}</th>" in html
-
-
-def test_root_row_shows_avatar_name_capture_date_and_time_with_the_file_name_on_hover(monkeypatch, tmp_path):
-    monkeypatch.setattr(avatars, "ASSET_DIR", tmp_path)  # no local portraits: the initials badge shows
-    name = "THOR_2026-11-18_00-42-48.mp4"
-    html = clips._root_html([_root_row("clip-root-a", name)])
-    row = html.split('data-testid="clip-root-a"')[1].split("</tr>")[0]
-    assert avatars.name_cell_html("THOR") in row
-    assert ">18/11/2026</td>" in row
-    assert ">12:42am</td>" in row
-    assert f'title="{name}"' in row
-    assert html.count(name) == 1  # the raw file name is hover text only
-
-
-def test_root_row_without_a_character_shows_the_name_and_note_and_empty_date_and_time(monkeypatch, tmp_path):
-    monkeypatch.setattr(avatars, "ASSET_DIR", tmp_path)
-    html = clips._root_html([_root_row("clip-root-x", "random.mp4", recognised=False,
-                                       character=None, date=None, time=None)])
-    row = html.split('data-testid="clip-root-x"')[1].split("</tr>")[0]
-    cells = row.split("<td")[1:]
-    assert len(cells) == 4
-    assert ">random.mp4<" in cells[0] and clips.UNREADABLE_NOTE in cells[0]
-    for cell in cells[1:]:
-        assert cell.split(">", 1)[1].split("</td>")[0] == ""
-    assert 'title="random.mp4"' in row
-
-
-def test_root_list_escapes_the_file_name_in_the_cell_and_the_title():
-    name = '<b>x".mp4'
-    html = clips._root_html([_root_row("clip-root-q", name, recognised=False, character=None, date=None, time=None)])
-    assert "<b>x" not in html
-    assert 'title="&lt;b&gt;x&quot;.mp4"' in html
-
-
-def test_root_list_kept_line_sits_above_the_table_only_when_a_row_is_protected():
-    html = clips._root_html([_root_row("clip-root-a", "THOR_2026-11-18_00-42-48.mp4", protected=True)])
-    assert html.find(clips.ROOT_NOTE) != -1 and html.find(clips.ROOT_NOTE) < html.find("<table")
-    plain = clips._root_html([_root_row("clip-root-a", "THOR_2026-11-18_00-42-48.mp4")])
-    assert clips.ROOT_NOTE not in plain
-
-
-def test_root_table_is_sized_to_its_content_not_the_column():
-    html = clips._root_html([_root_row("clip-root-a", "THOR_2026-11-18_00-42-48.mp4")])
-    table = html.split("<table", 1)[1].split(">", 1)[0]
-    assert "width:auto" in table
-    assert "width:100%" not in table
-
-
-def test_root_table_cells_have_32px_right_padding_and_character_table_keeps_full_width():
-    html = clips._root_html([_root_row("clip-root-a", "THOR_2026-11-18_00-42-48.mp4")])
-    cells = html.count("<th ") + html.count("<td ")
-    assert cells == 8
-    assert html.count(f"padding-right:{tokens.SPACE_32}px") == cells
-    character = clips.table_html([{"testid": "clip-char-x-000020", "name": "THOR", "clips": 1, "minutes": 1.0,
-                                   "scanned": 1, "unscanned": 0, "tiers": {}}])
-    assert "<table style=\"width:100%;" in character
-
-
-def test_root_list_status_column_locks_only_held_rows():
-    rows = [
-        {"testid": "clip-root-a", "name": "THOR_a.mp4", "protected": True, "recognised": True,
-         "character": "THOR", "date": "18/11/2026", "time": "12:42am"},
-        {"testid": "clip-root-b", "name": "THOR_b.mp4", "protected": False, "recognised": True,
-         "character": "THOR", "date": "18/11/2026", "time": "11:37pm"},
-    ]
-    html = clips._root_html(rows)
-    held = html.split('data-testid="clip-root-a"')[1].split('data-testid="clip-root-b"')[0]
-    loose = html.split('data-testid="clip-root-b"')[1]
-    assert "<svg" in held and clips.HELD_LABEL in held
-    assert "<svg" not in loose and clips.SORT_NEXT_LABEL in loose and clips.HELD_LABEL not in loose
-
-
-def test_every_table_header_has_a_tooltip_and_length_says_scanned_only():
-    row = {"testid": "clip-char-x-000001", "name": "THOR", "clips": 19, "seconds": 559, "scanned": 18, "tiers": {}}
-    html = clips.table_html([row]) + clips._root_html([_root_row("clip-root-a", "THOR_a.mp4")])
-    assert html.count("<th ") == html.count('data-tip="')
-    assert "scanned clips only" in html
-
-
 def test_length_cell_flags_unscanned_clips_only_when_some_remain():
     base = {"testid": "clip-char-x-000001", "name": "THOR", "clips": 19, "seconds": 559, "tiers": {}}
     assert "1 unscanned" in clips.table_html([dict(base, scanned=18)])
@@ -655,3 +505,104 @@ def test_clicking_a_header_resorts_the_live_table():
     assert clips._sort == {"col": "Clips", "desc": True}
     assert 'aria-sort="descending"' in html
     clips._sort.update(col="Length", desc=True)
+
+
+# ---- held clips: Held column, lock chip, expanded list ------------------------------------------
+
+HELD_FIVE = "held_five"
+HELD_THIRTY = "held_thirty"
+THOR_TESTID = view_model.testid("clip-char", "THOR")
+
+
+def _snap(name):
+    return view_model.snapshot(FixtureSource(name))["clips"]
+
+
+def _thor_row(html):
+    return html.split(f'data-testid="{THOR_TESTID}"')[1].split("</tr>")[0]
+
+
+def test_held_fixtures_hold_five_and_thirty_thor_clips():
+    assert len([r for r in _snap(HELD_FIVE)["unsorted"] if r["protected"] and r["character"] == "THOR"]) == 5
+    assert len([r for r in _snap(HELD_THIRTY)["unsorted"] if r["protected"] and r["character"] == "THOR"]) == 30
+
+
+def test_held_five_shows_a_held_column_chip_and_no_root_section():
+    html, _props, labels, _buttons = _render(clips.build, FixtureSource(HELD_FIVE))
+    assert "In Highlights root" not in labels and "In Highlights root" not in html
+    assert re.search(r'<th class="rvm-tip"[^>]*>Held</th>', html)
+    assert re.search(r'data-held="THOR".*?<span class="rvm-held-count">5</span>', _thor_row(html), re.S)
+
+
+def test_a_character_with_no_held_clips_shows_no_chip_and_an_empty_held_cell():
+    row = {"testid": "clip-char-x-000001", "name": "THOR", "clips": 2, "minutes": 1.0, "scanned": 2,
+           "unscanned": 0, "tiers": {}}
+    html = clips.table_html([row])
+    assert "data-held=" not in html
+    assert html.count("<td ") == 6  # Character, Clips, Length, Scanned, Best, Held
+
+
+def test_chip_tooltip_carries_the_locked_note_and_starts_collapsed():
+    snap = _snap(HELD_FIVE)
+    html = clips.table_html(snap["characters"], held=snap["unsorted"])
+    tag = re.search(r'<span [^>]*data-held="THOR"[^>]*>', html).group(0)
+    assert f'data-tip="{clips.ROOT_NOTE}"' in tag
+    assert 'aria-expanded="false"' in tag
+
+
+def test_collapsed_by_default_no_expanded_rows():
+    snap = _snap(HELD_FIVE)
+    assert 'data-testid="clip-held-' not in clips.table_html(snap["characters"], held=snap["unsorted"])
+
+
+def test_expanded_row_lists_each_held_clip_with_date_and_time_in_the_old_formats():
+    snap = _snap(HELD_FIVE)
+    html = clips.table_html(snap["characters"], held=snap["unsorted"], open_held=("THOR",))
+    assert 'data-testid="clip-held-' in html
+    for row in snap["unsorted"]:
+        assert re.fullmatch(r"\d{2}/\d{2}/\d{4}", row["date"])
+        assert re.fullmatch(r"\d{1,2}:\d{2}(am|pm)", row["time"])
+        assert f">{row['date']}</td>" in html and f">{row['time']}</td>" in html
+        assert f'title="{row["name"]}"' in html
+
+
+def test_expanded_list_has_a_capped_height_and_scrolls_inside_itself():
+    snap = _snap(HELD_THIRTY)
+    html = clips.table_html(snap["characters"], held=snap["unsorted"], open_held=("THOR",))
+    box = re.search(r'<div style="([^"]*max-height:(\d+)px[^"]*)"', html)
+    assert box, "the expanded list sits in a box with a max-height"
+    assert int(box.group(2)) <= 240
+    assert "overflow-y:auto" in box.group(1)
+    assert html.count('title="THOR_') == 30  # all thirty are listed, the box scrolls them
+
+
+def test_clicking_the_chip_expands_that_characters_row():
+    clips._open_held.clear()
+    emitted = {}
+
+    async def run():
+        async with user_simulation(lambda: clips.build(FixtureSource(HELD_FIVE), {})) as user:
+            await user.open("/")
+            with user.client:
+                table = _table_elements()[-1]
+                listeners = {l.type: l for l in table._event_listeners.values()}
+                assert "[data-held]" in listeners["click"].js_handler
+                assert "[data-held]" in listeners["keydown"].js_handler
+                from nicegui.events import GenericEventArguments
+                listeners["click"].handler(GenericEventArguments(sender=table, client=user.client, args="held:THOR"))
+                emitted["html"] = _table_elements()[-1].content
+
+    asyncio.run(run())
+    assert clips._open_held == {"THOR"}
+    assert 'data-testid="clip-held-' in emitted["html"]
+    assert 'aria-expanded="true"' in emitted["html"]
+    clips._open_held.clear()
+
+
+def test_held_header_has_a_tip_and_is_not_a_sort_button():
+    row = {"testid": "clip-char-x-000001", "name": "THOR", "clips": 19, "seconds": 559, "scanned": 18, "tiers": {}}
+    html = clips.table_html([row])
+    assert html.count("<th ") == html.count('data-tip="') == 6
+    assert clips.COLUMN_TIPS["Held"] in html
+    assert 'data-sort="Held"' not in html
+    assert "scanned clips only" in html

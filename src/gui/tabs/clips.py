@@ -1,7 +1,7 @@
 """Clips tab: what came in, what is scanned, which clips need a decision (spec sections 3 and 9).
 
-Every number and row comes from view_model.snapshot(source): the summary line, the character table, the
-Highlights root list and the needs-a-decision panel. Each row carries its view_model testid. build() takes an
+Every number and row comes from view_model.snapshot(source): the summary line, the character table with its Held
+column, and the needs-a-decision panel. Each row carries its view_model testid. build() takes an
 optional actions dict ("sort", "scan", "keep", "recycle"); a button calls its action when one is given and does
 nothing otherwise. The real wiring comes in a later task, so this module imports neither bridge nor jobs.
 """
@@ -28,15 +28,11 @@ COLUMN_TIPS = {
     "Length": "Total running time of the scanned clips only. Clips not scanned yet are not counted.",
     "Scanned": "How many clips Scan for KOs has read, out of all clips in the folder.",
     "Best": "The best kill streak found in this character's scanned clips.",
-    "Date": "The day the game saved the clip.",
-    "Time": "The time of day the game saved the clip.",
-    "Status": "Held: Sort leaves the clip here. Next sort: Sort moves it into its character folder.",
+    "Held": "Locked clips still in Highlights for this character. Click the lock to list them by date and time.",
 }
 HELD_LABEL = "Held"
-SORT_NEXT_LABEL = "Next sort"
-UNREADABLE_NOTE = "Sort cannot read this name."
+HELD_LIST_MAX = 240  # px: the expanded held list scrolls inside this box, so thirty clips never push the page down
 DECISION_HEADING = "Needs a decision"
-ROOT_HEADING = "In Highlights root"
 
 _BEST_ORDER = ("HEXA", "PENTA", "QUAD")
 _BODY = f"font-size:{tokens.SIZE_BODY}px;color:{tokens.TEXT_DIM};"
@@ -171,15 +167,62 @@ def _partial_hint(clips: int, scanned: int) -> str:
     return f'<div style="color:{tokens.TEXT_DIM};font-weight:400;">{clips - scanned} unscanned</div>'
 
 
-def table_html(rows: list[dict], sort: tuple[str, bool] | None = None) -> str:
-    """The character table: Character, Clips, Length, Scanned and Best; one row per character with its testid.
-    Rows follow sort (column, descending), by default Length most first; headers are click targets."""
+def _held_key(name) -> str:
+    """Matches a held clip's character to its table row: Sort reads "IRON_MAN" where the table shows "IRON MAN"."""
+    return str(name or "").replace(" ", "_").upper()
+
+
+def held_by_character(unsorted: list[dict]) -> dict[str, list[dict]]:
+    """Held clips (protected rows that name a character) grouped by character, newest capture first."""
+    groups: dict[str, list[dict]] = {}
+    for row in unsorted:
+        if row.get("protected") and row.get("character"):
+            groups.setdefault(_held_key(row["character"]), []).append(row)
+    for group in groups.values():
+        group.sort(key=lambda r: str(r.get("name") or ""), reverse=True)
+    return groups
+
+
+def _held_chip(folder: str, count: int, open_: bool) -> str:
+    """The lock chip in a character's Held cell: its count, the locked-clips note as the tooltip. Empty at 0."""
+    if not count:
+        return ""
+    state = "true" if open_ else "false"
+    return (f'<span class="rvm-tip rvm-held-chip" data-held="{escape(folder)}" data-tip="{escape(ROOT_NOTE)}" '
+            f'role="button" tabindex="0" aria-label="{HELD_LABEL} {count}" aria-expanded="{state}" '
+            f'style="display:inline-flex;align-items:center;gap:{tokens.SPACE_4}px;padding:0 {tokens.SPACE_8}px;'
+            f'border:1px solid {tokens.LINE};border-radius:{tokens.RADIUS_CHIP}px;color:{tokens.TEXT};cursor:pointer;">'
+            f'{_LOCK_SVG}<span class="rvm-held-count">{count}</span></span>')
+
+
+def _held_list_html(clips_held: list[dict]) -> str:
+    """The expanded list: date and time per held clip (the file name is hover text), in a box capped at
+    HELD_LIST_MAX px that scrolls inside itself."""
+    td = _TD + f"padding-right:{tokens.SPACE_32}px;"
+    body = "".join(
+        f'<tr title="{escape(str(row.get("name") or ""))}">'
+        f'<td style="{td}">{escape(str(row.get("date") or ""))}</td>'
+        f'<td style="{td}">{escape(str(row.get("time") or ""))}</td>'
+        "</tr>" for row in clips_held)
+    return (f'<div style="max-height:{HELD_LIST_MAX}px;overflow-y:auto;">'
+            f'<table style="{_TABLE.replace("width:100%", "width:auto")}"><tbody>{body}</tbody></table></div>')
+
+
+def table_html(rows: list[dict], sort: tuple[str, bool] | None = None, held: list[dict] | None = None,
+               open_held=()) -> str:
+    """The character table: Character, Clips, Length, Scanned, Best and Held; one row per character with its testid.
+    Rows follow sort (column, descending), by default Length most first; headers are click targets. held is the
+    snapshot's unsorted rows; a character with held clips shows a lock chip, and its row expands under it when its
+    name is in open_held."""
     sort = sort or DEFAULT_SORT
+    groups = held_by_character(held or [])
     body = []
     for row in sort_rows(rows, *sort):
         clips = int(row.get("clips") or 0)
         scanned = int(row.get("scanned") or 0)
         folder = str(row.get("name") or "")
+        mine = groups.get(_held_key(folder), [])
+        expanded = bool(mine) and folder in open_held
         body.append(
             f'<tr data-testid="{row["testid"]}">'
             f'<td style="{_TD}">{avatars.name_cell_html(folder)}</td>'
@@ -187,62 +230,24 @@ def table_html(rows: list[dict], sort: tuple[str, bool] | None = None) -> str:
             f'<td style="{_TD_NUM}">{_duration(row)}{_partial_hint(clips, scanned)}</td>'
             f'<td style="{_TD_NUM}">{scanned} of {clips}</td>'
             f'<td style="{_TD}">{_best_cell(row.get("tiers") or {})}</td>'
+            f'<td style="{_TD}">{_held_chip(folder, len(mine), expanded)}</td>'
             "</tr>")
+        if expanded:
+            body.append(f'<tr data-testid="{view_model.testid("clip-held", folder)}">'
+                        f'<td colspan="6" style="{_TD}">{_held_list_html(mine)}</td></tr>')
     return (f'<table style="{_TABLE}"><thead><tr>'
             + _th('Character', _TH, sort=sort)
             + _th('Clips', _TH_NUM, right=True, sort=sort)
             + _th('Length', _TH_NUM, right=True, sort=sort)
             + _th('Scanned', _TH_NUM, right=True, sort=sort)
             + _th('Best', _TH, sort=sort)
+            + _th('Held', _TH)
             + "</tr></thead><tbody>" + "".join(body) + "</tbody></table>")
 
 
 _LOCK_SVG = ('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
              'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
              '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>')
-
-
-def _status_cell(row: dict) -> str:
-    """Held rows get a lock and the word Held; clips Sort will move say Next sort; unreadable names stay blank."""
-    if row.get("protected"):
-        return (f'<span style="display:inline-flex;align-items:center;gap:{tokens.SPACE_8}px;color:{tokens.TEXT};'
-                f'font-weight:600;">{_LOCK_SVG}{HELD_LABEL}</span>')
-    if row.get("character"):
-        return f'<span style="color:{tokens.TEXT_DIM};">{SORT_NEXT_LABEL}</span>'
-    return ""
-
-
-def _root_html(rows: list[dict]) -> str:
-    """The root list as a table: character (avatar and display name), capture date, capture time. The file name
-    is hover text on each row. A row with no character shows its file name with the unreadable note and empty
-    date and time cells. One dim kept line leads the table when any row is protected."""
-    td = _TD + f"padding-right:{tokens.SPACE_32}px;"
-    th = _TH + f"padding-right:{tokens.SPACE_32}px;"
-    body = []
-    for row in rows:
-        name = escape(str(row.get("name") or ""))
-        if row.get("character"):
-            first = avatars.name_cell_html(str(row["character"]))
-            date = escape(str(row.get("date") or ""))
-            time = escape(str(row.get("time") or ""))
-        else:
-            first = f'<div>{name}</div><div style="color:{tokens.TEXT_DIM};">{UNREADABLE_NOTE}</div>'
-            date = time = ""
-        body.append(f'<tr data-testid="{row["testid"]}" title="{name}">'
-                    f'<td style="{td}">{first}</td>'
-                    f'<td style="{td}">{date}</td>'
-                    f'<td style="{td}">{time}</td>'
-                    f'<td style="{td}">{_status_cell(row)}</td>'
-                    "</tr>")
-    kept = (f'<div style="color:{tokens.TEXT_DIM};padding-bottom:{tokens.SPACE_8}px;">{ROOT_NOTE}</div>'
-            if any(row.get("protected") for row in rows) else "")
-    table = (f'<table style="{_TABLE.replace("width:100%", "width:auto")}"><thead><tr>'
-             + _th('Character', th)
-             + _th('Date', th)
-             + _th('Time', th)
-             + _th('Status', th)
-             + "</tr></thead><tbody>" + "".join(body) + "</tbody></table>")
-    return '<div style="width:100%;">' + kept + table + "</div>"
 
 
 def _call(actions: dict, key: str, *args) -> None:
@@ -278,28 +283,39 @@ def _decision_row(row: dict, actions: dict, busy: bool) -> None:
                 button.style(faded)
 
 
-# A click or Enter/Space on a sortable header emits its data-sort name. Listeners sit on the ui.html element, since
-# inline on* attributes are stripped by its DOMPurify sanitizing.
-_SORT_CLICK_JS = "(e) => { const th = e.target.closest('th[data-sort]'); if (th) emit(th.dataset.sort); }"
-_SORT_KEY_JS = ("(e) => { const th = e.target.closest('th[data-sort]');"
-                " if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); emit(th.dataset.sort); } }")
+# A click or Enter/Space on a sortable header emits its data-sort name; a click on a held chip emits held:<name>.
+# Listeners sit on the ui.html element, since inline on* attributes are stripped by its DOMPurify sanitizing.
+_CLICK_JS = ("(e) => { const th = e.target.closest('th[data-sort]'); if (th) { emit(th.dataset.sort); return; }"
+             " const chip = e.target.closest('[data-held]'); if (chip) emit('held:' + chip.dataset.held); }")
+_KEY_JS = ("(e) => { if (e.key !== 'Enter' && e.key !== ' ') return;"
+           " const th = e.target.closest('th[data-sort]'); const chip = e.target.closest('[data-held]');"
+           " if (!th && !chip) return; e.preventDefault();"
+           " if (th) emit(th.dataset.sort); else emit('held:' + chip.dataset.held); }")
+_open_held: set[str] = set()  # characters whose held list is expanded; every character starts collapsed
 
 
-def _sortable_table(characters: list[dict]) -> None:
-    """The character table in its own box; a header click re-sorts it in place without rebuilding the tab."""
+def _sortable_table(characters: list[dict], unsorted: list[dict]) -> None:
+    """The character table in its own box; a header click re-sorts it and a chip click opens its held list, both
+    in place without rebuilding the tab."""
     box = ui.column().style("width:100%;gap:0;")
 
     def draw() -> None:
         box.clear()
         with box:
-            html = ui.html(table_html(characters, (_sort["col"], _sort["desc"]))).style("width:100%;")
-            html.on("click", on_sort, js_handler=_SORT_CLICK_JS)
-            html.on("keydown", on_sort, js_handler=_SORT_KEY_JS)
+            html = ui.html(table_html(characters, (_sort["col"], _sort["desc"]), unsorted, _open_held)) \
+                .style("width:100%;")
+            html.on("click", on_event, js_handler=_CLICK_JS)
+            html.on("keydown", on_event, js_handler=_KEY_JS)
 
-    def on_sort(event) -> None:
-        col = event.args
-        if col in _NUMERIC or col == "Character":
-            _sort["col"], _sort["desc"] = next_sort(col)
+    def on_event(event) -> None:
+        arg = str(event.args or "")
+        if arg.startswith("held:"):
+            name = arg[len("held:"):]
+            _open_held.symmetric_difference_update({name})
+            draw()
+            return
+        if arg in _NUMERIC or arg == "Character":
+            _sort["col"], _sort["desc"] = next_sort(arg)
             draw()
 
     draw()
@@ -330,14 +346,9 @@ def build(source, actions=None) -> None:
         with ui.column().classes("rvm-clips-main").style(_LAYOUT_MAIN + "gap:8px;"):
             characters = clips_state["characters"]
             if characters:
-                _sortable_table(characters)
+                _sortable_table(characters, clips_state["unsorted"])
             else:
                 ui.label(NO_CHARACTERS_COPY).style(_BODY)
-            roots = clips_state["unsorted"]
-            if roots:
-                ui.label(ROOT_HEADING).style(
-                    f"font-size:{tokens.SIZE_SECTION}px;font-weight:600;font-stretch:87.5%;margin-top:{tokens.SPACE_24}px;")
-                ui.html(_root_html(roots)).style("width:100%;")
         decisions = clips_state["low_value"]
         if decisions:
             with ui.column().classes("rvm-clips-panel").style(
