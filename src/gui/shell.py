@@ -77,6 +77,9 @@ def finish_toast(prev: tuple | None, sig: tuple | None, record: dict | None) -> 
         if kind == "recycle_clip":
             name = title[len("Recycle "):] if title.startswith("Recycle ") else title
             return f'Recycled "{name}".', "positive"
+        summary = record.get("summary")
+        if summary:  # the job's own words, e.g. "Nothing was compiled." (bridge.compile sets them)
+            return summary, "positive"
         if kind in PAST:
             return PAST[kind], "positive"
         return f"{title} finished.", "positive"

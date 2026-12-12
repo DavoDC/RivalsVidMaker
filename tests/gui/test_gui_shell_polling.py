@@ -270,6 +270,23 @@ def test_a_running_to_done_change_on_the_same_history_id_toasts():
     assert shell.finish_toast(RUNNING_B2, FINISHED_B2, record) == ("Compiled video.", "positive")
 
 
+def test_a_done_compile_that_compiled_nothing_says_so_in_the_toast():
+    record = {"id": "b2", "kind": "compile", "title": "Compile video", "state": "done",
+              "summary": "Nothing was compiled."}
+    assert shell.finish_toast(RUNNING_B2, FINISHED_B2, record) == ("Nothing was compiled.", "positive")
+
+
+def test_a_done_job_toasts_its_own_summary_when_it_has_one():
+    record = {"id": "b2", "kind": "compile", "title": "Compile video", "state": "done",
+              "summary": "Compiled and uploaded."}
+    assert shell.finish_toast(RUNNING_B2, FINISHED_B2, record) == ("Compiled and uploaded.", "positive")
+
+
+def test_a_done_job_with_an_empty_summary_falls_back_to_the_past_tense_verb():
+    record = {"id": "b2", "kind": "compile", "title": "Compile video", "state": "done", "summary": ""}
+    assert shell.finish_toast(RUNNING_B2, FINISHED_B2, record) == ("Compiled video.", "positive")
+
+
 def test_an_unchanged_newest_id_and_state_toasts_nothing():
     record = {"id": "b2", "kind": "compile", "title": "Compile video", "state": "done"}
     assert shell.finish_toast(FINISHED_B2, FINISHED_B2, record) is None
