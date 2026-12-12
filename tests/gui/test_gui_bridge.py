@@ -346,6 +346,13 @@ def test_upload_fails_the_job_when_sign_in_is_needed(config, runner, monkeypatch
     assert "Sign in again" in record["error"]
 
 
+def test_signed_in_is_true_only_with_a_saved_refresh_token(config, tmp_path):
+    config.token_path = tmp_path / "token.json"
+    assert bridge.signed_in(config) is False
+    signed_in(tmp_path)
+    assert bridge.signed_in(config) is True
+
+
 def test_compile_and_upload_refuse_without_a_saved_sign_in(config, runner, monkeypatch):
     folder = make_output(config)
     monkeypatch.setattr(pipeline, "plan_compile", lambda cfg, character, target_s: SimpleNamespace())

@@ -503,23 +503,34 @@ def test_compile_video_calls_compile_with_nonce_and_decisions():
     decisions = {c["name"]: c["decision"] for b in plan["batches"] for c in b["clips"]}
     calls = []
     _click("compile-video", FixtureSource("plan"),
-           {"compile": lambda nonce, decided, upload, reencode: calls.append((nonce, decided, upload))})
+           {"signed_in": lambda: True,
+            "compile": lambda nonce, decided, upload, reencode: calls.append((nonce, decided, upload))})
     assert calls == [("fixture-plan-nonce", decisions, True)]
 
 
-def test_upload_checkbox_is_labelled_and_ticked_by_default():
-    elements = _page_elements(compile_tab.build, FixtureSource("plan"))
+def _upload_box(actions):
+    elements = _page_elements(compile_tab.build, FixtureSource("plan"), actions)
     boxes = [e for e in _marked(elements, "compile-upload") if isinstance(e, ui.checkbox)]
     assert len(boxes) == 1
-    assert boxes[0].text == compile_tab.UPLOAD_LABEL == "Upload after compiling"
-    assert boxes[0].value is True
+    return boxes[0]
+
+
+def test_upload_checkbox_is_labelled_and_ticked_when_a_sign_in_is_saved():
+    box = _upload_box({"signed_in": lambda: True})
+    assert box.text == compile_tab.UPLOAD_LABEL == "Upload after compiling"
+    assert box.value is True
+
+
+def test_upload_checkbox_is_unticked_without_a_saved_sign_in():
+    assert _upload_box({"signed_in": lambda: False}).value is False
+    assert _upload_box(None).value is False
 
 
 def test_unticking_upload_then_compiling_calls_compile_with_false():
     calls = []
 
     def root():
-        compile_tab.build(FixtureSource("plan"), {"compile": lambda *a: calls.append(a)})
+        compile_tab.build(FixtureSource("plan"), {"signed_in": lambda: True, "compile": lambda *a: calls.append(a)})
 
     async def run():
         async with user_simulation(root) as user:

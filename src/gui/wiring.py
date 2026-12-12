@@ -25,7 +25,7 @@ from gui import bridge, jobs
 log = logging.getLogger("rvm.gui.wiring")
 TAB_ACTIONS = {
     "clips": ("sort", "scan", "keep", "recycle"),
-    "compile": ("plan", "compile", "keep", "recycle", "keep_both", "drop_one"),
+    "compile": ("plan", "compile", "keep", "recycle", "keep_both", "drop_one", "signed_in"),  # signed_in is a read
     "videos": ("upload", "mark_live", "plan_cleanup", "apply_cleanup", "sign_in", "restore", "publish_info"),
 }
 STALE = "This plan is no longer valid. Make the plan again."
@@ -162,7 +162,8 @@ class Actions:
             "clips": {"sort": self._sort, "scan": self._scan,
                       "keep": self._clip_keep, "recycle": self._clip_recycle},
             "compile": {"plan": self._plan, "compile": self._compile, "keep": self._keep,
-                        "recycle": self._recycle, "keep_both": self._keep_both, "drop_one": self._drop_one},
+                        "recycle": self._recycle, "keep_both": self._keep_both, "drop_one": self._drop_one,
+                        "signed_in": self._signed_in},
             "videos": {"upload": self._upload, "mark_live": self._mark_live,
                        "plan_cleanup": self._plan_cleanup, "apply_cleanup": self._apply_cleanup,
                        "sign_in": self._sign_in, "restore": self._restore,
@@ -172,6 +173,10 @@ class Actions:
 
     def _publish_info(self, slug: str):
         return bridge.publish_info(self.config, slug)
+
+    def _signed_in(self) -> bool:
+        """Read by the compile tab to tick Upload after compiling only when a sign-in is saved; not an action."""
+        return bridge.signed_in(self.config)
 
     # clips tab
 
@@ -355,6 +360,8 @@ class FixtureActions:
         table = {name: self._stand_in for name in TAB_ACTIONS[tab]}
         if tab == "videos":
             table["publish_info"] = lambda *_: None  # nothing is written, nothing to show
+        if tab == "compile":
+            table["signed_in"] = lambda *_: False  # a fixture run has no saved sign-in; a read, so no toast
         if tab == "clips" and self.runner is not None:
             table["sort"] = _guarded(self._fake_sort)
             table["scan"] = _guarded(self._fake_scan)

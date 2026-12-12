@@ -67,13 +67,18 @@ def _require_idle(runner: jobs.JobRunner) -> None:
         raise jobs.Busy(current["title"])
 
 
-def _require_sign_in(config) -> None:
-    """Refuse unless the config's token file holds a refresh token, so the engine never falls through to the browser."""
+def signed_in(config) -> bool:
+    """True when the config's token file holds a refresh token: the saved YouTube sign-in."""
     try:
         data = json.loads(uploader.resolve_token_path(config.token_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = None
-    if not isinstance(data, dict) or not data.get("refresh_token"):
+    return isinstance(data, dict) and bool(data.get("refresh_token"))
+
+
+def _require_sign_in(config) -> None:
+    """Refuse unless the config's token file holds a refresh token, so the engine never falls through to the browser."""
+    if not signed_in(config):
         raise Refused("Sign in to YouTube first.")
 
 

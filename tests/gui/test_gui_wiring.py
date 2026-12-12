@@ -621,6 +621,13 @@ def test_held_cleanup_totals_count_archive_and_recycle_fates_separately(tmp_path
     assert [i["fate"] for i in held["items"]] == ["archive", "recycle", "recycle_video", "keep"]
 
 
+def test_compile_tab_reports_whether_a_sign_in_is_saved(actions, monkeypatch):
+    monkeypatch.setattr(wiring.bridge, "signed_in", lambda config: True, raising=False)
+    assert actions.for_tab("compile")["signed_in"]() is True
+    monkeypatch.setattr(wiring.bridge, "signed_in", lambda config: False, raising=False)
+    assert actions.for_tab("compile")["signed_in"]() is False
+
+
 def test_nothing_is_held_before_a_plan_is_made(actions):
     assert actions.held_plans() == {}
 
@@ -640,9 +647,12 @@ def test_fixture_stand_in_toasts_every_key_and_never_calls_the_bridge(monkeypatc
             if name == "publish_info":
                 assert action("THOR") is None  # a read, not an action: no toast
                 continue
+            if name == "signed_in":
+                assert action() is False  # a read, not an action: no toast
+                continue
             action("THOR", 900, True)
             seen += 1
-    assert seen == sum(len(names) for names in wiring.TAB_ACTIONS.values()) - 1
+    assert seen == sum(len(names) for names in wiring.TAB_ACTIONS.values()) - 2
     assert {text for text, _kind in fake_ui.notes} == {"Fixture: nothing is written."}
     assert fake_ui.paths == []
     assert stand_in.held_plans() == {}
@@ -701,7 +711,8 @@ def test_make_actions_hands_the_runner_to_the_fixture_stand_in(config, tmp_path)
 
 def test_every_tab_has_exactly_the_keys_the_tabs_call(actions):
     assert set(wiring.TAB_ACTIONS["clips"]) == {"sort", "scan", "keep", "recycle"}
-    assert set(wiring.TAB_ACTIONS["compile"]) == {"plan", "compile", "keep", "recycle", "keep_both", "drop_one"}
+    assert set(wiring.TAB_ACTIONS["compile"]) == {"plan", "compile", "keep", "recycle", "keep_both", "drop_one",
+                                                  "signed_in"}
     assert set(wiring.TAB_ACTIONS["videos"]) == {"upload", "mark_live", "plan_cleanup", "apply_cleanup",
                                                  "sign_in", "restore", "publish_info"}
     for tab, names in wiring.TAB_ACTIONS.items():

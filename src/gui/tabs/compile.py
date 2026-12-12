@@ -141,6 +141,12 @@ def _button(label: str, marker: str, handler, busy: bool, props: str = _OUTLINED
     return button.style(_FADED if busy else "")
 
 
+def _signed_in(actions: dict) -> bool:
+    """Whether a YouTube sign-in is saved: the actions' signed_in check, and False when there is none (a fixture)."""
+    check = actions.get("signed_in")
+    return bool(check()) if check is not None else False
+
+
 def _choice_button(label: str, marker: str, handler, busy: bool, chosen: bool):
     """A Keep or Recycle button: the chosen one is filled and pressed, the other outlined and not pressed."""
     props = f'{_FILLED if chosen else _OUTLINED} aria-pressed="{str(chosen).lower()}"'
@@ -244,7 +250,7 @@ def build(source, actions=None) -> None:
                  f"{_plural(clip_count, 'clip')}.{note}").style(_BODY)
         with ui.row().style("align-items:center;gap:16px;flex-wrap:wrap;"):
             reencode = ui.checkbox(REENCODE_LABEL, value=False).mark("compile-reencode")
-            upload = ui.checkbox(UPLOAD_LABEL, value=True).mark("compile-upload")
+            upload = ui.checkbox(UPLOAD_LABEL, value=_signed_in(actions)).mark("compile-upload")
             if busy:
                 for control in (reencode, upload):
                     control.props("disable").style(_FADED)
