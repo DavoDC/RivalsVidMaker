@@ -24,7 +24,7 @@ ROW_PREFIXES = ("plan-clip-", "plan-dup-")
 BAD_CHARS = (chr(0x00B7), chr(0x2013), chr(0x2014))
 LIT = ("QUAD", "PENTA", "HEXA")
 NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
-NO_CHARACTER_COPY = "Compile needs 15 minutes of clips for one character. Scan for KOs on the Clips tab to count them."
+NO_CHARACTER_COPY = "Compile needs 10 minutes of clips for one character. Scan for KOs on the Clips tab to count them."
 
 
 class _Source(FixtureSource):
@@ -320,6 +320,37 @@ def test_ready_roster_row_plans_that_character():
     assert calls == [(folder, 900)]
 
 
+def _with_characters(rows):
+    def change(data):
+        data["job"] = None
+        data["characters"] = rows
+    return _Source("ready", change)
+
+
+def _ready_row(name, seconds):
+    return {"name": name, "clips": 4, "minutes": round(seconds / 60, 1), "seconds": seconds, "scanned": 4,
+            "unscanned": 0, "tiers": {}, "ready": True}
+
+
+def test_ready_threshold_is_ten_minutes_and_the_roster_reads_out_of_ten():
+    assert compile_tab.READY_MINUTES == 10
+    source = _with_characters([_ready_row("THOR", 746)])
+    _h, _p, labels, _b = _render(compile_tab.build, source)
+    assert f"{timefmt.duration(746)} of 10:00" in labels
+
+
+def test_a_short_ready_character_plans_its_whole_playable_length():
+    calls = []
+    _click("plan-THOR", _with_characters([_ready_row("THOR", 746)]), {"plan": lambda *a: calls.append(a)})
+    assert calls == [("THOR", 746)]
+
+
+def test_a_long_ready_character_plans_the_default_fifteen_minutes():
+    calls = []
+    _click("plan-THOR", _with_characters([_ready_row("THOR", 1500)]), {"plan": lambda *a: calls.append(a)})
+    assert calls == [("THOR", 900)]
+
+
 def test_every_plan_video_button_is_busy_and_faded_while_a_plan_runs():
     def planning(data):
         data["job"] = None
@@ -396,23 +427,23 @@ def test_closest_on_the_ready_fixture_carries_seconds():
 
 
 def test_ready_fraction_is_the_share_of_the_ready_length_capped_at_one():
-    assert compile_tab.ready_fraction(450) == 0.5
+    assert compile_tab.ready_fraction(300) == 0.5
     assert compile_tab.ready_fraction(1350) == 1.0
     assert compile_tab.ready_fraction(0) == 0.0
 
 
 def test_progress_bar_fill_is_the_share_and_the_value_is_capped_at_the_ready_length():
-    bar = compile_tab.progress_bar_html(540)
+    bar = compile_tab.progress_bar_html(360)
     assert "width:60.0%" in bar
-    assert 'aria-valuenow="540"' in bar
-    assert 'aria-valuemax="900"' in bar
+    assert 'aria-valuenow="360"' in bar
+    assert 'aria-valuemax="600"' in bar
     full = compile_tab.progress_bar_html(1350)
     assert "width:100.0%" in full
-    assert 'aria-valuenow="900"' in full
+    assert 'aria-valuenow="600"' in full
 
 
 def test_progress_track_keeps_a_fixed_width_so_flex_rows_cannot_collapse_it():
-    track = compile_tab.progress_bar_html(540).split('style="', 1)[1].split('"', 1)[0]
+    track = compile_tab.progress_bar_html(360).split('style="', 1)[1].split('"', 1)[0]
     assert "width:240px" in track
     assert "max-width:100%" in track
     assert "flex:none" in track
@@ -425,7 +456,7 @@ def test_empty_state_lists_closest_characters_as_progress():
     assert NO_CHARACTER_COPY in labels
     ready_text = f"of {compile_tab.READY_MINUTES}:00"
     progress = [text for text in labels if text.endswith(ready_text)]
-    assert progress == ["22:30 of 15:00", "9:00 of 15:00", "6:40 of 15:00"]
+    assert progress == ["22:30 of 10:00", "9:00 of 10:00", "6:40 of 10:00"]
     assert "Squirrel Girl" in html and "Black Widow" in html and "Iron Man" in html
     assert "Hulk" not in html
     assert html.count('role="progressbar"') == 3

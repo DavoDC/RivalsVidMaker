@@ -21,7 +21,7 @@ PAINTS_ROWS = True
 STATUS_COL = 120        # the status text cell's fixed width, so every row's bar and text line up
 PILL_COL = 90           # the status pill cell's fixed width
 NAME_COL = 220          # the near-ready name cell's fixed width, so the time labels and bars line up across rows
-READY_MINUTES = 15      # a character is ready with one full video of clip time (config min_batch_seconds, 900)
+READY_MINUTES = 10      # a character is ready with ten minutes of clip time (config min_batch_seconds, 600)
 DEFAULT_MINUTES = 15    # the default video length, about fifteen minutes (DESIGN.md section 7)
 NOTHING_TO_CHOOSE = "Choose a ready character to plan its video."
 NO_CHARACTER_COPY = (f"Compile needs {READY_MINUTES} minutes of clips for one character. "
@@ -199,9 +199,14 @@ def _roster_section(state: dict, actions: dict, busy: bool) -> None:
     While a plan runs (state["planning"]) every Plan video button is busy."""
     planning = state.get("planning") is not None
 
+    playable = {c["name"]: int(c.get("seconds") or 0) for c in state["clips"]["characters"]}
+
     def plan_for(folder: str):
+        # A short character plans its whole playable length; a longer one plans the default video length.
+        target = min(DEFAULT_MINUTES * 60, playable.get(folder, 0))
+
         async def on_plan() -> None:
-            await _call_plan(actions, folder, DEFAULT_MINUTES * 60)
+            await _call_plan(actions, folder, target)
         return on_plan
 
     ui.label("Characters").style(
