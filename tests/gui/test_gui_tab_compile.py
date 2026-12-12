@@ -363,6 +363,26 @@ def test_every_plan_video_button_is_busy_and_faded_while_a_plan_runs():
         assert "0.45" in str(button._style), "Plan video should be faded while a plan runs"
 
 
+def _header_labels(batch_count):
+    def change(data):
+        data["compile_plan"]["batches"] = data["compile_plan"]["batches"][:batch_count]
+    _h, _p, labels, _b = _render(compile_tab.build, _Source("plan", change))
+    return [t for t in labels if t.startswith("Plan for ")]
+
+
+def test_header_says_compile_builds_video_one_when_more_than_one_video_is_planned():
+    assert len(_plan("plan")["batches"]) > 1
+    headers = _header_labels(2)
+    assert len(headers) == 1
+    assert headers[0].endswith("Compile builds video 1 only.")
+
+
+def test_header_has_no_video_one_note_when_one_video_is_planned():
+    headers = _header_labels(1)
+    assert len(headers) == 1
+    assert "Compile builds video 1 only" not in headers[0]
+
+
 def test_compile_and_upload_appear_only_once_a_plan_is_held():
     _h, _p, _l, buttons = _render(compile_tab.build, _no_job_source("ready"))
     assert not any(b.text == "Compile video" for b in buttons)

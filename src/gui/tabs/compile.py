@@ -239,8 +239,9 @@ def build(source, actions=None) -> None:
     batches = plan.get("batches") or []
     clip_count = sum(len(kept_clips(batch)) for batch in batches)
     with ui.row().style("justify-content:space-between;align-items:center;width:100%;gap:16px;flex-wrap:wrap;"):
+        note = " Compile builds video 1 only." if len(batches) > 1 else ""
         ui.label(f"Plan for {plan.get('character') or 'no character'}: {_plural(len(batches), 'video')}, "
-                 f"{_plural(clip_count, 'clip')}.").style(_BODY)
+                 f"{_plural(clip_count, 'clip')}.{note}").style(_BODY)
         with ui.row().style("align-items:center;gap:16px;flex-wrap:wrap;"):
             reencode = ui.checkbox(REENCODE_LABEL, value=False).mark("compile-reencode")
             upload = ui.checkbox(UPLOAD_LABEL, value=True).mark("compile-upload")
