@@ -26,6 +26,7 @@ def _capture_concat_list(batch: Batch, tmp_path: Path) -> list[str]:
 
     def fake_run(cmd, **kwargs):
         seen["lines"] = Path(cmd[cmd.index("-i") + 1]).read_text(encoding="utf-8").splitlines()
+        Path(cmd[-1]).write_bytes(b"mp4-bytes")
         return MagicMock(returncode=0, stderr="")
 
     with patch("encoder.subprocess.run", side_effect=fake_run), \
@@ -64,7 +65,7 @@ class TestEncode:
         batch = make_batch()
         with patch("encoder.subprocess.run") as mock_run, \
              patch("encoder.AnimatedTicker"):
-            mock_run.return_value = MagicMock(returncode=0, stderr="")
+            mock_run.side_effect = _ffmpeg_stub()
             encode(batch, "THOR", tmp_path, Path("ffmpeg"))
 
         cmd_args = mock_run.call_args[0][0]
@@ -73,7 +74,7 @@ class TestEncode:
 
     def test_output_path_uses_char_name_and_batch_number(self, tmp_path):
         batch = make_batch(number=3)
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")), \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
              patch("encoder.AnimatedTicker"):
             out = encode(batch, "SQUIRREL_GIRL", tmp_path, Path("ffmpeg"))
 
@@ -82,7 +83,7 @@ class TestEncode:
     def test_output_dir_created_if_missing(self, tmp_path):
         out_dir = tmp_path / "new" / "nested" / "dir"
         batch = make_batch()
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")), \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", out_dir, Path("ffmpeg"))
 
@@ -106,7 +107,7 @@ class TestEncode:
         batch = make_batch()
         existing = tmp_path / "THOR_batch1.mp4"
         existing.write_bytes(b"original")
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")) as mock_run, \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()) as mock_run, \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"), force=True)
 
@@ -115,7 +116,7 @@ class TestEncode:
     def test_encodes_when_output_absent(self, tmp_path):
         """Normal path: no existing file -> FFmpeg is invoked."""
         batch = make_batch()
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")) as mock_run, \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()) as mock_run, \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"))
 
@@ -134,7 +135,7 @@ class TestEncode:
             created_files.append(f.name)
             return f
 
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")), \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
              patch("encoder.AnimatedTicker"), \
              patch("encoder.tempfile.NamedTemporaryFile", side_effect=tracking_ntf):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"))
@@ -178,7 +179,7 @@ class TestEncode:
     def test_out_stem_override(self, tmp_path):
         """Passing out_stem overrides the default char_name_batchN filename."""
         batch = make_batch()
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")), \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
              patch("encoder.AnimatedTicker"):
             out = encode(batch, "THOR", tmp_path, Path("ffmpeg"), out_stem="THOR_Feb_2026")
         assert out.name == "THOR_Feb_2026.mp4"
@@ -192,6 +193,14 @@ def make_fake_popen(stdout_text: str, returncode: int = 0):
     proc.wait.return_value = returncode
     proc.returncode = returncode
     return proc
+
+
+def _popen_writes(stdout_text: str):
+    """Popen stand-in for a successful progress run: writes the output path (last argv) first."""
+    def popen(cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"mp4-bytes")
+        return make_fake_popen(stdout_text)
+    return popen
 
 
 PROGRESS_STDOUT = (
@@ -213,7 +222,7 @@ class TestEncodeProgress:
         """ffmpeg out_time_ms is microseconds; callback gets seconds and batch total."""
         batch = make_batch(durations=(30.0, 30.0))
         calls: list[tuple[float, float]] = []
-        with patch("encoder.subprocess.Popen", return_value=make_fake_popen(PROGRESS_STDOUT)), \
+        with patch("encoder.subprocess.Popen", side_effect=_popen_writes(PROGRESS_STDOUT)), \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"),
                    on_progress=lambda done, total: calls.append((done, total)))
@@ -226,7 +235,7 @@ class TestEncodeProgress:
         """Progress run streams stdout; stderr must not be an unread PIPE (deadlock)."""
         import subprocess as _subprocess
         batch = make_batch()
-        with patch("encoder.subprocess.Popen", return_value=make_fake_popen(PROGRESS_STDOUT)) as mock_popen, \
+        with patch("encoder.subprocess.Popen", side_effect=_popen_writes(PROGRESS_STDOUT)) as mock_popen, \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"), on_progress=lambda d, t: None)
 
@@ -240,7 +249,7 @@ class TestEncodeProgress:
     def test_no_callback_keeps_run_path_with_progress_flags(self, tmp_path):
         """Without a callback, subprocess.run is still used; only the progress flags are added."""
         batch = make_batch()
-        with patch("encoder.subprocess.run", return_value=MagicMock(returncode=0, stderr="")) as mock_run, \
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()) as mock_run, \
              patch("encoder.subprocess.Popen") as mock_popen, \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"))
@@ -271,7 +280,7 @@ class TestEncodeProgress:
             created_files.append(f.name)
             return f
 
-        with patch("encoder.subprocess.Popen", return_value=make_fake_popen(PROGRESS_STDOUT)), \
+        with patch("encoder.subprocess.Popen", side_effect=_popen_writes(PROGRESS_STDOUT)), \
              patch("encoder.AnimatedTicker"), \
              patch("encoder.tempfile.NamedTemporaryFile", side_effect=tracking_ntf):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"), on_progress=lambda d, t: None)
@@ -279,3 +288,73 @@ class TestEncodeProgress:
         assert created_files
         for path in created_files:
             assert not Path(path).exists(), f"Concat list not cleaned up: {path}"
+
+
+def _ffmpeg_stub(returncode: int = 0, partial: bool = False, seen: dict | None = None):
+    """subprocess.run stand-in that writes to the output path (last argv), as ffmpeg does.
+
+    partial=True writes some bytes first, the way a crash or full disk leaves a truncated MP4.
+    """
+    def run(cmd, **kwargs):
+        target = Path(cmd[-1])
+        if seen is not None:
+            seen["target"] = target
+        if partial or returncode == 0:
+            target.write_bytes(b"mp4-bytes")
+        return MagicMock(returncode=returncode, stdout="", stderr="boom" if returncode else "")
+    return run
+
+
+class TestAtomicOutput:
+    """ffmpeg writes <stem>.part.mp4; only a successful run renames it to <stem>.mp4."""
+
+    def test_failed_ffmpeg_leaves_no_final_or_part_file(self, tmp_path):
+        import subprocess as _subprocess
+        batch = make_batch()
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub(returncode=1, partial=True)), \
+             patch("encoder.AnimatedTicker"):
+            with pytest.raises(_subprocess.CalledProcessError):
+                encode(batch, "THOR", tmp_path, Path("ffmpeg"))
+
+        assert not (tmp_path / "THOR_batch1.mp4").exists()
+        assert not (tmp_path / "THOR_batch1.part.mp4").exists()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_failed_progress_run_leaves_no_final_or_part_file(self, tmp_path):
+        import subprocess as _subprocess
+        batch = make_batch()
+        proc = make_fake_popen("", returncode=1)
+
+        def popen(cmd, **kwargs):
+            Path(cmd[-1]).write_bytes(b"truncated")
+            return proc
+
+        with patch("encoder.subprocess.Popen", side_effect=popen), \
+             patch("encoder.AnimatedTicker"):
+            with pytest.raises(_subprocess.CalledProcessError):
+                encode(batch, "THOR", tmp_path, Path("ffmpeg"), on_progress=lambda d, t: None)
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_success_writes_part_then_leaves_only_the_final_file(self, tmp_path):
+        batch = make_batch()
+        seen: dict = {}
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub(seen=seen)), \
+             patch("encoder.AnimatedTicker"):
+            out = encode(batch, "THOR", tmp_path, Path("ffmpeg"))
+
+        assert seen["target"].name == "THOR_batch1.part.mp4"
+        assert out == tmp_path / "THOR_batch1.mp4"
+        assert out.read_bytes() == b"mp4-bytes"
+        assert [p.name for p in tmp_path.iterdir()] == ["THOR_batch1.mp4"]
+
+    def test_stale_part_files_from_a_crash_are_removed_first(self, tmp_path):
+        batch = make_batch()
+        (tmp_path / "THOR_batch1.part.mp4").write_bytes(b"crash leftover")
+        (tmp_path / "OLD_batch9.part.mp4").write_bytes(b"crash leftover")
+        with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
+             patch("encoder.AnimatedTicker"):
+            encode(batch, "THOR", tmp_path, Path("ffmpeg"))
+
+        assert not (tmp_path / "OLD_batch9.part.mp4").exists()
+        assert [p.name for p in tmp_path.iterdir()] == ["THOR_batch1.mp4"]

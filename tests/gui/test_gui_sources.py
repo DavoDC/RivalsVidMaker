@@ -492,3 +492,14 @@ def test_every_fixture_scenario_has_a_one_line_description():
     assert set(fixtures.DESCRIPTIONS) == set(fixtures.SCENARIOS)
     for name, text in fixtures.DESCRIPTIONS.items():
         assert text.strip() and "\n" not in text, name
+
+
+def test_videos_tab_does_not_count_part_files_from_an_encode_in_progress(tmp_path):
+    cfg = _make_config(tmp_path)
+    folder = cfg.output_path / "thor_vid1"
+    folder.mkdir(parents=True)
+    (folder / "thor_vid1.part.mp4").write_bytes(b"partial")
+
+    row = {f["slug"]: f for f in RealSource(cfg).read()["output_folders"]}["thor_vid1"]
+    assert row["video_count"] == 0
+    assert row["has_video"] is False

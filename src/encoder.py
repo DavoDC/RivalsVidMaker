@@ -8,6 +8,7 @@ DTS non-monotonic warnings from ffmpeg concat are cosmetic - ffmpeg auto-correct
 """
 
 import logging
+import os
 import subprocess
 import tempfile
 import time
@@ -87,15 +88,18 @@ def encode(
         out_stem = f"{char_name}_batch{batch.number}"
     output_dir.mkdir(parents=True, exist_ok=True)
     out_path = output_dir / f"{out_stem}.mp4"
+    # ffmpeg writes here; only a successful run renames it to out_path, so the
+    # final name is never a truncated file from a crash or a full disk.
+    part_path = output_dir / f"{out_stem}.part.mp4"
 
     if out_path.exists() and not force:
         logging.warning("Output already exists: %s. Use --force to re-encode.", out_path)
         print(f"[WARNING] Output already exists: {out_path}. Use --force to re-encode.")
         return out_path
 
-    # Remove any partial file left by a previously interrupted encode so it
-    # cannot be mistaken for a completed output on the next run.
-    out_path.unlink(missing_ok=True)
+    # Remove partial files left by previously interrupted encodes.
+    for stale in output_dir.glob("*.part.mp4"):
+        stale.unlink(missing_ok=True)
 
     # Write the ffmpeg concat list to a temp file
     with tempfile.NamedTemporaryFile(
@@ -118,7 +122,7 @@ def encode(
         "-c", "copy",
         "-movflags", "+faststart",
         *PROGRESS_FLAGS,
-        str(out_path),
+        str(part_path),
     ]
     logging.debug("  FFmpeg cmd: %s", " ".join(cmd))
 
@@ -136,6 +140,11 @@ def encode(
         if returncode != 0:
             logging.error("FFmpeg failed (exit %d):\n%s", returncode, stderr.strip())
             raise subprocess.CalledProcessError(returncode, cmd, stdout, stderr)
+        os.replace(part_path, out_path)
+    except BaseException:
+        # Failure or interrupt: never leave a partial file behind.
+        part_path.unlink(missing_ok=True)
+        raise
     finally:
         Path(concat_list).unlink(missing_ok=True)
 

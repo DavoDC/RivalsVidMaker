@@ -43,7 +43,9 @@ def _video_files(folder: Path) -> list[Path]:
     """Direct children only (nested folders such as vid1_uploaded are not clips)."""
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS)
+    return sorted(p for p in folder.iterdir()
+                  if p.is_file() and p.suffix.lower() in VIDEO_EXTS
+                  and not p.name.endswith(".part.mp4"))  # encoder.py temp file, not a finished video
 
 
 def _visible_dirs(folder: Path) -> list[Path]:
