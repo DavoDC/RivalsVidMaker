@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from gui import hot_reload, icon, last_tab, launcher, security
+from gui import hot_reload, icon, last_tab, launcher, security, tray_identity
 
 LOCK_NAME = "Local" + chr(92) + "RivalsVidMakerTray"
 LOCK_RETRY_SECONDS = 8.0
@@ -182,6 +182,7 @@ def _run(port, is_busy, shutdown, state_word) -> None:
 
         menu = pystray.Menu(*build_menu_items(pystray, port, quit_cb))
         ti = pystray.Icon("RivalsVidMaker", icon.render(64), tooltip(state_word()), menu)
+        tray_identity.apply_guid(ti, tray_identity.TRAY_GUID, log=lambda m: launcher.log_line("tray", m))
         threading.Thread(target=_poll, args=(ti, state_word), name="rvm-tray-poll", daemon=True).start()
         launcher.log_line("tray", f"icon up for port {port}")
         ti.run()
