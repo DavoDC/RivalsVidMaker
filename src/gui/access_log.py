@@ -3,11 +3,9 @@
 Fields: time (ISO 8601 with offset), ip, method, path (no query string), status, user_agent.
 Never written: request bodies, cookies, authorization headers, tokens, query strings. Every string is capped (MAX_FIELD for
 ip, method and path; MAX_UA for the User-Agent) and JSON-encoded, so a header value cannot forge a field or start a new line.
-Client ip: X-Forwarded-For is trusted only when the socket peer is loopback, and then its LAST entry is taken (the same
-convention as RaphaelDashboard's access_log.py).
+Client ip: X-Forwarded-For is trusted only when the socket peer is loopback, and then its LAST entry is taken.
 A logging failure is swallowed so it can never break a request.
 Rotation: at 20 MB the file moves to .1 and older backups shift up, 3 kept.
-Pattern copied from RaphaelDashboard/src/raphael/access_log.py.
 """
 from __future__ import annotations
 
