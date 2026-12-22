@@ -3,6 +3,7 @@ import contextlib
 
 import pytest
 
+from gui import bridge
 from tests.gui.test_gui_wiring import actions, config, fake_bridge, fake_ui, run_plan  # noqa: F401  (fixtures)
 
 
@@ -27,13 +28,28 @@ def test_an_expired_plan_is_dropped_and_the_tab_refreshed(actions, fake_bridge, 
     compile_tab = actions.for_tab("compile")
     run_plan(compile_tab, "THOR", 900)
     token = actions.held_plans()["compile_plan"]["nonce"]
-    fake_bridge.fail["compile"] = fake_bridge.Refused("expired")
+    fake_bridge.fail["compile"] = bridge.PlanGone("expired")
     fake_ui.paths.clear()
 
-    try:
+    with contextlib.suppress(bridge.Refused):
         compile_tab["compile"](token, {})
-    except fake_bridge.Refused:
-        pass
 
     assert "compile_plan" not in actions.held_plans()
     assert "/tab/compile" in fake_ui.paths
+
+
+def test_a_refusal_that_leaves_the_plan_valid_keeps_it(actions, fake_bridge, fake_ui):
+    compile_tab = actions.for_tab("compile")
+    run_plan(compile_tab, "THOR", 900)
+    token = actions.held_plans()["compile_plan"]["nonce"]
+    fake_bridge.fail["compile"] = bridge.Refused("Sign in to YouTube first.")
+
+    with contextlib.suppress(bridge.Refused):
+        compile_tab["compile"](token, {})
+
+    assert actions.held_plans()["compile_plan"]["nonce"] == token
+
+
+def test_taking_a_used_plan_raises_plan_gone():
+    with pytest.raises(bridge.PlanGone):
+        bridge.PlanStore().take("compile", "nope")

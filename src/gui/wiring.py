@@ -234,14 +234,8 @@ class Actions:
         # The held decisions are the source of truth: the page shows them, so they win over the page's values.
         merged = dict(decisions or {})
         merged.update(_decisions(held))
-        try:
-            bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"] if reencode is None else bool(reencode),
-                           upload=bool(upload))
-        except bridge.Refused:
-            # An expired or used plan is dead: drop it so the page stops offering it, then show the refusal.
-            self._held.pop("compile_plan", None)
-            _refresh("/tab/compile")
-            raise
+        bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"] if reencode is None else bool(reencode),
+                       upload=bool(upload))
         self._held.pop("compile_plan", None)
         _toast("Compiling video." if upload else "Compiling video. It will not be uploaded.", "info")
         _refresh("/tab/compile")
