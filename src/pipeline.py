@@ -587,6 +587,7 @@ class CompileResult:
     upload_failed: bool = False         # the upload call itself raised; the terminal may retry
     needs_sign_in: bool = False         # auth or channel check failed; the token was kept
     error: str = ""
+    not_set_aside: list[str] = field(default_factory=list)  # low-value clips that could not be archived or recycled
 
 
 _CLIP_DECISIONS = ("keep", "archive", "recycle", "drop")
@@ -811,18 +812,22 @@ def apply_compile(
         elif choice == "keep":
             kept.append(_clone(plan, pc.name))
 
-    def _apply_low_value() -> None:
+    def _apply_low_value() -> list[str]:
+        failed: list[str] = []
         for clip in archive:
             try:
                 _archive_clips([clip], char_name, config)
             except OSError as exc:
                 logging.warning("Could not archive %s: %s", clip.name, exc)
+                failed.append(clip.name)
         for clip in recycle:
             try:
                 send2trash(str(clip.path))
                 logging.info("Sent to Recycle Bin: %s", clip.name)
             except OSError as exc:
                 logging.warning("Could not send %s to Recycle Bin: %s", clip.name, exc)
+                failed.append(clip.name)
+        return failed
 
     leftover = [pc for b in plan.batches[1:] for pc in b.clips]
     for pc in leftover[:int(decisions.get("extra", 0))]:
@@ -830,8 +835,7 @@ def apply_compile(
 
     if not kept:
         logging.info("No clips remaining after reviewing low-value clips. Nothing to compile.")
-        _apply_low_value()
-        return CompileResult(compiled=False)
+        return CompileResult(compiled=False, not_set_aside=_apply_low_value())
 
     batch = Batch(number=first.number, clips=kept)
     slug = _batch_slug(char_name, batch)
@@ -852,7 +856,7 @@ def apply_compile(
     logging.info("--- Encoding ---")
     t_enc = time.perf_counter()
     encode(batch, char_name, out_dir, config.ffmpeg, out_stem=slug, force=force, on_progress=on_progress)
-    _apply_low_value()
+    not_set_aside = _apply_low_value()
     logging.info("Mux took %.1fs", time.perf_counter() - t_enc)
 
     logging.info("")
@@ -877,6 +881,7 @@ def apply_compile(
         desc_path=desc_path,
         duration_s=batch.total_duration,
         clip_count=len(batch.clips),
+        not_set_aside=not_set_aside,
     )
     if upload:
         _upload_compiled(config, result)

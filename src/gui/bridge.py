@@ -165,13 +165,19 @@ def compile(runner: jobs.JobRunner, config, token: str, clips: dict | None = Non
             ctx.log.warning("Compiled, but the upload did not finish: %s", result.error)
         ctx.log.info("Compile finished: compiled=%s uploaded=%s", result.compiled, result.uploaded)
         if result.uploaded:
-            ctx.summary("Compiled and uploaded.")
+            message = "Compiled and uploaded."
         elif not result.compiled:
-            ctx.summary("Nothing was compiled.")
+            message = "Nothing was compiled."
         elif result.needs_sign_in or result.upload_failed:
-            ctx.summary("Compiled. The upload did not finish.")
+            message = "Compiled. The upload did not finish."
         else:
-            ctx.summary("Compiled. Not uploaded.")
+            message = "Compiled. Not uploaded."
+        not_set_aside = getattr(result, "not_set_aside", None) or []  # fakes in older tests omit the field
+        if not_set_aside:
+            names = ", ".join(not_set_aside)
+            ctx.log.warning("Could not archive or recycle: %s", names)
+            message += f" Could not archive or recycle: {names}."
+        ctx.summary(message)
 
     return runner.start("compile", "Compile video", job)
 
