@@ -25,6 +25,7 @@ from pathlib import Path
 from send2trash import send2trash
 
 import clip_names
+from moves import safe_move
 from state import is_youtube_confirmed, load as load_state, mark_youtube_confirmed, save as save_state
 
 # Tiers considered worth archiving (Quad and above)
@@ -354,7 +355,7 @@ def apply_cleanup(plan: CleanupPlan, state_path: Path | None = None) -> ApplyRes
         try:
             if a.fate == FATE_ARCHIVE:
                 a.dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(a.path), str(a.dest))
+                safe_move(a.path, a.dest)
                 logging.debug("Archived: %s -> %s", a.path.name, a.dest.parent)
             elif a.fate in (FATE_RECYCLE, FATE_RECYCLE_VIDEO):
                 send2trash(str(a.path))
@@ -436,7 +437,7 @@ def apply_uncompile(plan: UncompilePlan, state_path: Path | None = None) -> Appl
         try:
             if a.fate == FATE_RESTORE:
                 a.dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(a.path), str(a.dest))
+                safe_move(a.path, a.dest)
                 logging.debug("Restored: %s -> %s", a.path.name, a.dest.parent)
             elif a.fate == FATE_RECYCLE_FOLDER:
                 if any(failed.fate == FATE_RESTORE for failed, _ in result.errors):

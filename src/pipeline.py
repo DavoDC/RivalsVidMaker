@@ -34,6 +34,7 @@ from menu import pick_action
 from preprocess import preprocess_all
 from state import is_youtube_confirmed, load as load_state
 import uploader
+from moves import safe_move
 
 
 # ── KO scan helpers ──────────────────────────────────────────────────────────
@@ -247,11 +248,11 @@ def _archive_clips(clips: list, char_name: str, config) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     for clip in clips:
         dest = dest_dir / clip.path.name
-        shutil.move(str(clip.path), str(dest))
+        safe_move(clip.path, dest)
         logging.info("  Archived: %s -> %s", clip.path.name, dest_dir)
         cache_file = Path(ko_detect.cache_path(str(clip.path)))
         if cache_file.exists():
-            shutil.move(str(cache_file), str(dest_dir / cache_file.name))
+            safe_move(cache_file, dest_dir / cache_file.name)
 
 
 def _write_manifest(out_dir: Path, slug: str, char_name: str, batch, clip_tiers: dict) -> None:
@@ -333,16 +334,11 @@ def _move_clips(batch, clips_dir: Path) -> None:
             logging.warning("Clip destination already exists, skipping: %s", dest.name)
             continue
         try:
-            shutil.move(str(clip.path), str(dest))
+            safe_move(clip.path, dest)
             logging.debug("Moved clip -> %s", dest.name)
             moved += 1
         except OSError as e:
             logging.error("Failed to move %s -> %s: %s", clip.name, dest.name, e)
-            if clip.path.exists():
-                try:
-                    dest.unlink(missing_ok=True)
-                except OSError as cleanup_error:
-                    logging.error("Could not remove partial %s: %s", dest.name, cleanup_error)
     logging.info("Moved %d clip(s) to %s", moved, clips_dir)
 
 
