@@ -807,7 +807,28 @@ def apply_compile(
 
     Renames the kept clips to embed their KO tier, encodes, writes the description,
     makes one upload attempt, then moves the clips into the output folder.
+
+    The last line logged is "Could not archive or recycle" when any low-value clip stayed in place,
+    including when a later step raises.
     """
+    failed: list[str] = []
+    try:
+        return _apply_compile(config, plan, decisions, force, on_progress, upload, failed)
+    finally:
+        if failed:
+            logging.warning("Could not archive or recycle: %s", ", ".join(failed))
+
+
+def _apply_compile(
+    config: Config,
+    plan: CompilePlan,
+    decisions: dict,
+    force: bool,
+    on_progress,
+    upload: bool,
+    failed: list[str],
+) -> CompileResult:
+    """Body of apply_compile. Clips that could not be set aside are appended to failed."""
     if not plan.batches:
         return CompileResult(compiled=False)
 
@@ -830,8 +851,7 @@ def apply_compile(
         elif choice == "keep":
             kept.append(_clone(plan, pc.name))
 
-    def _apply_low_value() -> list[str]:
-        failed: list[str] = []
+    def _apply_low_value() -> None:
         for clip in archive:
             try:
                 _archive_clips([clip], char_name, config)
@@ -845,7 +865,6 @@ def apply_compile(
             except OSError as exc:
                 logging.warning("Could not send %s to Recycle Bin: %s", clip.name, exc)
                 failed.append(clip.name)
-        return failed
 
     leftover = [pc for b in plan.batches[1:] for pc in b.clips]
     for pc in leftover[:int(decisions.get("extra", 0))]:
@@ -853,7 +872,8 @@ def apply_compile(
 
     if not kept:
         logging.info("No clips remaining after reviewing low-value clips. Nothing to compile.")
-        return CompileResult(compiled=False, not_set_aside=_apply_low_value())
+        _apply_low_value()
+        return CompileResult(compiled=False, not_set_aside=list(failed))
 
     batch = Batch(number=first.number, clips=kept)
     slug = _batch_slug(char_name, batch)
@@ -874,7 +894,7 @@ def apply_compile(
     logging.info("--- Encoding ---")
     t_enc = time.perf_counter()
     encode(batch, char_name, out_dir, config.ffmpeg, out_stem=slug, force=force, on_progress=on_progress)
-    not_set_aside = _apply_low_value()
+    _apply_low_value()
     logging.info("Mux took %.1fs", time.perf_counter() - t_enc)
 
     logging.info("")
@@ -899,7 +919,7 @@ def apply_compile(
         desc_path=desc_path,
         duration_s=batch.total_duration,
         clip_count=len(batch.clips),
-        not_set_aside=not_set_aside,
+        not_set_aside=list(failed),
     )
     if upload:
         _upload_compiled(config, result)
