@@ -1,5 +1,5 @@
 # copied from a sibling local GUI kit (test_gui_standard.py)
-"""Webapp-standard checks for the GUI: no external requests, one time formatter, literal loopback
+"""Web GUI checks for the GUI: no external requests, one time formatter, literal loopback
 bind plus the Host/Origin/token guard, and the security headers. Offline, no browser, no library."""
 from __future__ import annotations
 
