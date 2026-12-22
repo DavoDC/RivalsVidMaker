@@ -8,6 +8,7 @@ run() is the terminal wrapper: it asks the questions and builds the decisions.
 """
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -611,12 +612,28 @@ def _duplicate_pairs(config: Config, char_name: str, clips: list[Clip]) -> list[
     return pairs
 
 
-def _check_free_disk(out_dir: Path, batch) -> None:
-    """Raise OSError before encoding when the output drive cannot hold the clips."""
-    probe = out_dir
+def _nearest_existing(path: Path) -> Path:
+    probe = path
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
-    needed = sum(c.path.stat().st_size for c in batch.clips if c.path.exists())
+    return probe
+
+
+def _same_drive(a: Path, b: Path) -> bool:
+    """True when the nearest existing parents of a and b sit on the same device."""
+    return os.stat(_nearest_existing(a)).st_dev == os.stat(_nearest_existing(b)).st_dev
+
+
+def _check_free_disk(out_dir: Path, batch) -> None:
+    """Raise OSError before encoding when the output drive cannot hold the clips.
+
+    Clips on another drive are moved into out_dir after encoding, so they need room twice over.
+    """
+    clip_paths = [c.path for c in batch.clips if c.path.exists()]
+    needed = sum(p.stat().st_size for p in clip_paths)
+    if clip_paths and not _same_drive(clip_paths[0].parent, out_dir):
+        needed *= 2
+    probe = _nearest_existing(out_dir)
     free = shutil.disk_usage(probe).free
     if free < needed:
         raise OSError(f"Not enough free disk space: need {needed} bytes, {free} free on {probe}")
@@ -794,11 +811,17 @@ def apply_compile(
             kept.append(_clone(plan, pc.name))
 
     def _apply_low_value() -> None:
-        if archive:
-            _archive_clips(archive, char_name, config)
+        for clip in archive:
+            try:
+                _archive_clips([clip], char_name, config)
+            except OSError as exc:
+                logging.warning("Could not archive %s: %s", clip.name, exc)
         for clip in recycle:
-            send2trash(str(clip.path))
-            logging.info("Sent to Recycle Bin: %s", clip.name)
+            try:
+                send2trash(str(clip.path))
+                logging.info("Sent to Recycle Bin: %s", clip.name)
+            except OSError as exc:
+                logging.warning("Could not send %s to Recycle Bin: %s", clip.name, exc)
 
     leftover = [pc for b in plan.batches[1:] for pc in b.clips]
     for pc in leftover[:int(decisions.get("extra", 0))]:

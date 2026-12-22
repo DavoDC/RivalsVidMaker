@@ -52,3 +52,30 @@ def test_too_little_free_disk_stops_before_encode_and_keeps_clips(tree, fakes, n
 
     fakes["encode"].assert_not_called()
     no_real_io.assert_not_called()
+
+
+def test_a_clip_that_cannot_be_recycled_does_not_abort_the_compile(tree, fakes, no_real_io):
+    cfg, char_dir = tree
+    plan = pipeline.plan_compile(cfg, char_dir, TARGET)
+    no_real_io.side_effect = OSError("in use")
+
+    result = pipeline.apply_compile(cfg, plan, {"clips": {KO_CLIP: "recycle"}})
+
+    assert result.compiled is True
+    no_real_io.assert_called_once()
+
+
+def test_a_second_drive_needs_room_for_the_video_and_the_moved_clips(tree, fakes, no_real_io, monkeypatch):
+    cfg, char_dir = tree
+    plan = pipeline.plan_compile(cfg, char_dir, TARGET)
+    names = [pc.name for pc in plan.batches[0].clips]
+    for name in names:
+        (char_dir / name).write_bytes(b"x" * 100)
+    free = 150 * (len(names) - 1)
+    monkeypatch.setattr("shutil.disk_usage", lambda path: SimpleNamespace(total=free, used=0, free=free))
+    monkeypatch.setattr(pipeline, "_same_drive", lambda a, b: False, raising=False)
+
+    with pytest.raises(OSError, match="disk space"):
+        pipeline.apply_compile(cfg, plan, {"clips": {KO_CLIP: "recycle"}})
+
+    fakes["encode"].assert_not_called()
