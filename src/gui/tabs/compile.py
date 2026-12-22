@@ -166,7 +166,8 @@ def _clip_row(clip: dict, actions: dict, busy: bool) -> None:
         ui.label(str(tier) if tier else "No kill").style(_UI + f"color:{tokens.TEXT};")
         if tier in tier_chip.FILL:
             ui.label(decision.capitalize()).style(_UI + f"color:{tokens.TEXT_DIM};")
-        else:
+        elif tier != "Not scanned":
+            # Not-scanned clips get no choice: apply ignores it for them.
             _choice_button("Keep", f"keep-{clip['testid']}", lambda n=name: _call(actions, "keep", n),
                            busy, decision not in ("recycle", "drop"))
             _choice_button("Recycle", f"recycle-{clip['testid']}", lambda n=name: _call(actions, "recycle", n),
