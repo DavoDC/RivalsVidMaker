@@ -338,6 +338,11 @@ def _move_clips(batch, clips_dir: Path) -> None:
             moved += 1
         except OSError as e:
             logging.error("Failed to move %s -> %s: %s", clip.name, dest.name, e)
+            if clip.path.exists():
+                try:
+                    dest.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logging.error("Could not remove partial %s: %s", dest.name, cleanup_error)
     logging.info("Moved %d clip(s) to %s", moved, clips_dir)
 
 
