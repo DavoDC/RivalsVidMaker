@@ -214,9 +214,9 @@ class Actions:
         if "planning" in self._held:
             return
         self._held["planning"] = {"character": character}
-        _toast(f"Planning video for {character}...", "info")
-        _refresh("/tab/compile")
         try:
+            _toast(f"Planning video for {character}...", "info")
+            _refresh("/tab/compile")
             token, plan = await asyncio.to_thread(bridge.plan_compile, self.config, character, float(length_s))
             self._held["compile_plan"] = _held_compile(token, plan, bool(reencode))
             _toast(f"Planned video for {character}.")
@@ -234,8 +234,14 @@ class Actions:
         # The held decisions are the source of truth: the page shows them, so they win over the page's values.
         merged = dict(decisions or {})
         merged.update(_decisions(held))
-        bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"] if reencode is None else bool(reencode),
-                       upload=bool(upload))
+        try:
+            bridge.compile(self.runner, self.config, nonce, clips=merged, extra=0, force=held["reencode"] if reencode is None else bool(reencode),
+                           upload=bool(upload))
+        except bridge.Refused:
+            # An expired or used plan is dead: drop it so the page stops offering it, then show the refusal.
+            self._held.pop("compile_plan", None)
+            _refresh("/tab/compile")
+            raise
         self._held.pop("compile_plan", None)
         _toast("Compiling video." if upload else "Compiling video. It will not be uploaded.", "info")
         _refresh("/tab/compile")
