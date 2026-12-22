@@ -194,7 +194,7 @@ def test_compile_summary_says_what_reached_youtube(config, runner, monkeypatch, 
 
     def fake_apply(cfg, p, decisions, force=False, on_progress=None, upload=True):
         return SimpleNamespace(compiled=compiled, uploaded=uploaded, needs_sign_in=needs_sign_in,
-                               upload_failed=upload_failed, error="")
+                               upload_failed=upload_failed, error="", not_set_aside=[])
 
     monkeypatch.setattr(pipeline, "apply_compile", fake_apply)
     token, _ = bridge.plan_compile(config, "THOR", 900)
@@ -308,7 +308,7 @@ def test_compile_plans_then_applies_once_under_its_nonce(config, runner, monkeyp
     def fake_apply(cfg, p, decisions, force=False, on_progress=None, upload=True):
         applied.append((p, decisions, force))
         on_progress(30, 60)
-        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="")
+        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="", not_set_aside=[])
 
     monkeypatch.setattr(pipeline, "apply_compile", fake_apply)
     token, returned = bridge.plan_compile(config, "THOR", 900)
@@ -484,7 +484,7 @@ def test_compile_passes_force_through_to_apply_compile(config, runner, monkeypat
 
     def fake_apply(cfg, p, decisions, force=False, on_progress=None, upload=True):
         applied.append(force)
-        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="")
+        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="", not_set_aside=[])
 
     monkeypatch.setattr(pipeline, "apply_compile", fake_apply)
     token, _ = bridge.plan_compile(config, "THOR", 900)
@@ -501,7 +501,7 @@ def test_compile_without_upload_needs_no_sign_in_anywhere(config, runner, monkey
 
     def fake_apply(cfg, p, decisions, force=False, on_progress=None, upload=True):
         applied.append(upload)
-        return SimpleNamespace(compiled=True, uploaded=False, needs_sign_in=False, upload_failed=False, error="")
+        return SimpleNamespace(compiled=True, uploaded=False, needs_sign_in=False, upload_failed=False, error="", not_set_aside=[])
 
     monkeypatch.setattr(pipeline, "apply_compile", fake_apply)
     token, _ = bridge.plan_compile(config, "THOR", 900)
@@ -529,7 +529,7 @@ def test_compile_with_upload_accepts_a_sign_in_at_the_config_token_path(config, 
 
     def fake_apply(cfg, p, decisions, force=False, on_progress=None, upload=True):
         applied.append(upload)
-        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="")
+        return SimpleNamespace(compiled=True, uploaded=True, needs_sign_in=False, upload_failed=False, error="", not_set_aside=[])
 
     monkeypatch.setattr(pipeline, "apply_compile", fake_apply)
     token, _ = bridge.plan_compile(config, "THOR", 900)

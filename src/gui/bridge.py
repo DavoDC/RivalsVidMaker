@@ -172,9 +172,8 @@ def compile(runner: jobs.JobRunner, config, token: str, clips: dict | None = Non
             message = "Compiled. The upload did not finish."
         else:
             message = "Compiled. Not uploaded."
-        not_set_aside = getattr(result, "not_set_aside", None) or []  # fakes in older tests omit the field
-        if not_set_aside:
-            names = ", ".join(not_set_aside)
+        if result.not_set_aside:
+            names = ", ".join(result.not_set_aside)
             ctx.log.warning("Could not archive or recycle: %s", names)
             message += f" Could not archive or recycle: {names}."
         ctx.summary(message)
