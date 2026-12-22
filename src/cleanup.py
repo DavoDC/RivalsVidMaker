@@ -258,6 +258,17 @@ def _clip_files(clips_dir: Path) -> list[Path]:
     return sorted(p for p in clips_dir.iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
 
 
+def _is_part_name(name: str) -> bool:
+    return name.lower().endswith(".part")
+
+
+def _part_files(clips_dir: Path) -> list[Path]:
+    """Unfinished moves (clip.mp4.<hex>.part) left behind by an interrupted move. Never acted on."""
+    if not clips_dir.is_dir():
+        return []
+    return sorted(p for p in clips_dir.iterdir() if p.is_file() and _is_part_name(p.name))
+
+
 def _only_removed(folder: Path, removed: set[Path]) -> bool:
     return all(child in removed for child in folder.iterdir())
 
@@ -376,14 +387,17 @@ def plan_uncompile(output_folder: Path, clips_path: Path) -> UncompilePlan:
     - restore: each clip in clips/ goes back to clips_path/<char>/ (<char> from the clip names)
     - recycle_video: compiled .mp4 files
     - recycle (group metadata): *_description.txt and clips.json
-    - recycle_folder: the output folder itself, only when no clip was skipped
+    - recycle_folder: the output folder itself, only when nothing was skipped
     A clip whose destination already exists is kept and listed in skipped; then the folder stays.
+    A *.part file in clips/ (an unfinished move) is listed in skipped and given no action; the folder stays.
     """
     from clip_sorter import extract_character
 
-    clip_files = _clip_files(output_folder / "clips")
+    clips_dir = output_folder / "clips"
+    clip_files = _clip_files(clips_dir)
+    part_names = [p.name for p in _part_files(clips_dir)]
     if not clip_files:
-        return UncompilePlan(output_folder.name, output_folder, clips_path, None, (), (), _snapshot(output_folder))
+        return UncompilePlan(output_folder.name, output_folder, clips_path, None, (), tuple(part_names), _snapshot(output_folder))
 
     char_name = extract_character(clip_files[0].stem) or clip_files[0].stem.split("_")[0]
     highlights_char = clips_path / char_name
@@ -396,6 +410,7 @@ def plan_uncompile(output_folder: Path, clips_path: Path) -> UncompilePlan:
             skipped.append(p.name)
         else:
             actions.append(PlannedAction(FATE_RESTORE, p, GROUP_CLIPS, dest))
+    skipped.extend(part_names)
 
     for mp4 in sorted(output_folder.glob("*.mp4")):
         actions.append(PlannedAction(FATE_RECYCLE_VIDEO, mp4, GROUP_VIDEO))
@@ -649,7 +664,9 @@ def run_uncompile(
     plan = plan_uncompile(output_folder, clips_path)
     restores = [a for a in plan.actions if a.fate == FATE_RESTORE]
     if not restores:
-        if plan.skipped:
+        if plan.skipped and all(_is_part_name(n) for n in plan.skipped):
+            print(f"\n{output_folder.name}/clips/ holds only unfinished moves (.part) - nothing restored, folder kept.")
+        elif plan.skipped:
             print(f"\nEvery clip in {output_folder.name}/clips/ is already in Highlights/{plan.char_name}/ - nothing restored.")
         else:
             print(f"\nNo clips found in {output_folder.name}/clips/ - nothing to restore.")
@@ -661,7 +678,10 @@ def run_uncompile(
     for a in restores:
         print(f"  {a.path.name}")
     for name in plan.skipped:
-        print(f"  [skipped] {name} - already in Highlights/{plan.char_name}/")
+        if _is_part_name(name):
+            print(f"  [skipped] {name} - unfinished move left in place")
+        else:
+            print(f"  [skipped] {name} - already in Highlights/{plan.char_name}/")
 
     mp4s = [a.path for a in plan.actions if a.fate == FATE_RECYCLE_VIDEO]
     if mp4s:
