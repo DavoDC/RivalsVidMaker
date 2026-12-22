@@ -611,6 +611,17 @@ def _duplicate_pairs(config: Config, char_name: str, clips: list[Clip]) -> list[
     return pairs
 
 
+def _check_free_disk(out_dir: Path, batch) -> None:
+    """Raise OSError before encoding when the output drive cannot hold the clips."""
+    probe = out_dir
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    needed = sum(c.path.stat().st_size for c in batch.clips if c.path.exists())
+    free = shutil.disk_usage(probe).free
+    if free < needed:
+        raise OSError(f"Not enough free disk space: need {needed} bytes, {free} free on {probe}")
+
+
 def _clone(plan: CompilePlan, name: str) -> Clip:
     """A fresh Clip for apply, so a plan can be applied more than once."""
     src = plan._clips[name]
@@ -808,6 +819,10 @@ def apply_compile(
     highlights, clip_tiers = _collect_highlights(batch, config)
     logging.info("KO scan took %.1fs total (%.1fs/clip)",
                  time.perf_counter() - t_ko, (time.perf_counter() - t_ko) / max(len(batch.clips), 1))
+
+    video_exists = (out_dir / f"{slug}.mp4").exists()
+    if force or not video_exists:
+        _check_free_disk(out_dir, batch)
 
     logging.info("")
     logging.info("--- Encoding ---")

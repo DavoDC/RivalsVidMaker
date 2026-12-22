@@ -1,4 +1,6 @@
 """A failed encode must leave low-value clips where they were (not recycled, not archived)."""
+from types import SimpleNamespace
+
 import pytest
 
 import pipeline
@@ -38,3 +40,15 @@ def test_nothing_left_to_compile_still_applies_the_choices(tree, fakes, no_real_
 
     assert result.compiled is False
     assert no_real_io.call_count == len(choices)
+
+
+def test_too_little_free_disk_stops_before_encode_and_keeps_clips(tree, fakes, no_real_io, monkeypatch):
+    cfg, char_dir = tree
+    plan = pipeline.plan_compile(cfg, char_dir, TARGET)
+    monkeypatch.setattr("shutil.disk_usage", lambda path: SimpleNamespace(total=1, used=1, free=0))
+
+    with pytest.raises(OSError, match="disk space"):
+        pipeline.apply_compile(cfg, plan, {"clips": {KO_CLIP: "recycle"}})
+
+    fakes["encode"].assert_not_called()
+    no_real_io.assert_not_called()
