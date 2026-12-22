@@ -782,11 +782,12 @@ def apply_compile(
         elif choice == "keep":
             kept.append(_clone(plan, pc.name))
 
-    if archive:
-        _archive_clips(archive, char_name, config)
-    for clip in recycle:
-        send2trash(str(clip.path))
-        logging.info("Sent to Recycle Bin: %s", clip.name)
+    def _apply_low_value() -> None:
+        if archive:
+            _archive_clips(archive, char_name, config)
+        for clip in recycle:
+            send2trash(str(clip.path))
+            logging.info("Sent to Recycle Bin: %s", clip.name)
 
     leftover = [pc for b in plan.batches[1:] for pc in b.clips]
     for pc in leftover[:int(decisions.get("extra", 0))]:
@@ -794,6 +795,7 @@ def apply_compile(
 
     if not kept:
         logging.info("No clips remaining after reviewing low-value clips. Nothing to compile.")
+        _apply_low_value()
         return CompileResult(compiled=False)
 
     batch = Batch(number=first.number, clips=kept)
@@ -811,6 +813,7 @@ def apply_compile(
     logging.info("--- Encoding ---")
     t_enc = time.perf_counter()
     encode(batch, char_name, out_dir, config.ffmpeg, out_stem=slug, force=force, on_progress=on_progress)
+    _apply_low_value()
     logging.info("Mux took %.1fs", time.perf_counter() - t_enc)
 
     logging.info("")
