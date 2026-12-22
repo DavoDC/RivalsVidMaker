@@ -33,6 +33,10 @@ class Refused(RuntimeError):
     """An action refused before it ran: a stale, reused or expired plan, a missing sign-in, or a path not allowed."""
 
 
+class PlanGone(Refused):
+    """The held plan can no longer be used: unknown, reused, expired or of the wrong kind. Make the plan again."""
+
+
 class PlanStore:
     """Plans held under single-use nonces. nonce.NonceStore checks the token; this keeps the plan."""
 
@@ -50,11 +54,11 @@ class PlanStore:
             return token
 
     def take(self, kind: str, token: str) -> Any:
-        """Return the plan once. Raises Refused for an unknown, reused, expired or wrong-kind token."""
+        """Return the plan once. Raises PlanGone for an unknown, reused, expired or wrong-kind token."""
         with self._lock:
             plan = self._plans.pop(token, None)
             if plan is None or not self._nonces.consume(token, kind):
-                raise Refused("This plan is no longer valid. Make the plan again.")
+                raise PlanGone("This plan is no longer valid. Make the plan again.")
             return plan
 
 

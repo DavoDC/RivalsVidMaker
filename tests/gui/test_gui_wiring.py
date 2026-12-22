@@ -37,6 +37,7 @@ class FakeUi:
 class FakeBridge:
     """Records each call as (name, args, kwargs). Plans come from the test; a failure can be set per name."""
     Refused = bridge.Refused
+    PlanGone = bridge.PlanGone
 
     def __init__(self, tmp_path):
         self.calls = []
