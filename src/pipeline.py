@@ -248,11 +248,16 @@ def _archive_clips(clips: list, char_name: str, config) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     for clip in clips:
         dest = dest_dir / clip.path.name
+        if dest.exists():
+            raise FileExistsError(f"already archived: {dest.name}")
         safe_move(clip.path, dest)
         logging.info("  Archived: %s -> %s", clip.path.name, dest_dir)
         cache_file = Path(ko_detect.cache_path(str(clip.path)))
         if cache_file.exists():
-            safe_move(cache_file, dest_dir / cache_file.name)
+            try:
+                safe_move(cache_file, dest_dir / cache_file.name)
+            except OSError as exc:
+                logging.warning("Could not move cache file %s: %s", cache_file.name, exc)
 
 
 def _write_manifest(out_dir: Path, slug: str, char_name: str, batch, clip_tiers: dict) -> None:
