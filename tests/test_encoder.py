@@ -351,10 +351,8 @@ class TestAtomicOutput:
     def test_stale_part_files_from_a_crash_are_removed_first(self, tmp_path):
         batch = make_batch()
         (tmp_path / "THOR_batch1.part.mp4").write_bytes(b"crash leftover")
-        (tmp_path / "OLD_batch9.part.mp4").write_bytes(b"crash leftover")
         with patch("encoder.subprocess.run", side_effect=_ffmpeg_stub()), \
              patch("encoder.AnimatedTicker"):
             encode(batch, "THOR", tmp_path, Path("ffmpeg"))
 
-        assert not (tmp_path / "OLD_batch9.part.mp4").exists()
         assert [p.name for p in tmp_path.iterdir()] == ["THOR_batch1.mp4"]

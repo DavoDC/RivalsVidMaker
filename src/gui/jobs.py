@@ -211,7 +211,7 @@ class JobRunner:
         state, error = DONE, None
         try:
             fn(ctx, **kwargs)
-        except Exception as exc:
+        except BaseException as exc:  # SystemExit/KeyboardInterrupt must not leave the runner busy
             state, error = FAILED, f"{type(exc).__name__}: {exc}"
             LOG.warning("job %r failed: %s", record["title"], error)
         if state != FAILED and ctx.cancelled():

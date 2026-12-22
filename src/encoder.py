@@ -22,6 +22,16 @@ import winproc
 PROGRESS_FLAGS = ["-progress", "pipe:1", "-nostats"]
 
 
+class FFmpegError(subprocess.CalledProcessError):
+    """Same fields as CalledProcessError, but str() is short enough for a GUI toast.
+
+    The command line is already logged at debug level, so it is left out here.
+    """
+
+    def __str__(self) -> str:
+        return f"ffmpeg failed (exit {self.returncode}); see the log"
+
+
 def _parse_out_time_seconds(line: str) -> float | None:
     """Return encoded seconds from a '-progress' line, or None if not a usable value.
 
@@ -97,9 +107,9 @@ def encode(
         print(f"[WARNING] Output already exists: {out_path}. Use --force to re-encode.")
         return out_path
 
-    # Remove partial files left by previously interrupted encodes.
-    for stale in output_dir.glob("*.part.mp4"):
-        stale.unlink(missing_ok=True)
+    # Remove a partial file left by an earlier interrupted encode of this same output.
+    # Other outputs' part files may belong to a video still in progress, so leave them.
+    part_path.unlink(missing_ok=True)
 
     # Write the ffmpeg concat list to a temp file
     with tempfile.NamedTemporaryFile(
@@ -139,7 +149,7 @@ def encode(
             logging.debug("  FFmpeg stderr:\n%s", stderr.strip())
         if returncode != 0:
             logging.error("FFmpeg failed (exit %d):\n%s", returncode, stderr.strip())
-            raise subprocess.CalledProcessError(returncode, cmd, stdout, stderr)
+            raise FFmpegError(returncode, cmd, stdout, stderr)
         os.replace(part_path, out_path)
     except BaseException:
         # Failure or interrupt: never leave a partial file behind.
