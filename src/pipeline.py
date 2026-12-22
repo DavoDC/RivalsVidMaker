@@ -255,9 +255,22 @@ def _archive_clips(clips: list, char_name: str, config) -> None:
         cache_file = Path(ko_detect.cache_path(str(clip.path)))
         if cache_file.exists():
             try:
-                safe_move(cache_file, dest_dir / cache_file.name)
+                cache_dest = dest_dir / cache_file.name
+                if cache_dest.exists():
+                    os.rename(cache_dest, _free_old_name(cache_dest))
+                safe_move(cache_file, cache_dest)
             except OSError as exc:
                 logging.warning("Could not move cache file %s: %s", cache_file.name, exc)
+
+
+def _free_old_name(path: Path) -> Path:
+    """Return <name>.old, or <name>.<n>.old, whichever does not exist yet. Never overwrites."""
+    candidate = path.with_name(f"{path.name}.old")
+    n = 1
+    while candidate.exists():
+        n += 1
+        candidate = path.with_name(f"{path.name}.{n}.old")
+    return candidate
 
 
 def _write_manifest(out_dir: Path, slug: str, char_name: str, batch, clip_tiers: dict) -> None:
