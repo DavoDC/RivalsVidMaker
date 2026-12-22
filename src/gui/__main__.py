@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 import config as engine_config
-from gui import hot_reload, icon, jobs, launcher, security
+from gui import access_log, hot_reload, icon, jobs, launcher, security
 from gui.sources import FixtureSource, RealSource
 
 CHECK_COMMANDS = ("verify", "capture", "shot")
@@ -157,6 +157,7 @@ def serve(args: argparse.Namespace) -> int:
     from gui import avatars, shell, state_api, tray
 
     app.add_middleware(security.LoopbackGuard, port_fn=lambda: port)
+    app.add_middleware(access_log.AccessLog, path=access_log.DEFAULT_PATH)  # added last = outermost, so refusals are logged too
     state_api.register(app, wired)
     state_api.register_log(app, launcher.log_path(root).parent)
     state_api.register_quit(app, runner, app.shutdown)
