@@ -103,6 +103,11 @@ def _size(path) -> int:
         return 0
 
 
+def _tier_shown(batch, clip):
+    """Only batch 1 is KO scanned, so a later batch's clip reads "Not scanned", not "no kill"."""
+    return clip.tier if batch.number == 1 else "Not scanned"
+
+
 def _held_compile(token: str, plan, reencode: bool) -> dict:
     """The compile plan as view_model._compile reads it, with every clip's decision set to keep."""
     return {
@@ -112,7 +117,7 @@ def _held_compile(token: str, plan, reencode: bool) -> dict:
         "reencode": reencode,
         "batches": [{"number": b.number, "duration_s": b.duration_s,
                      "clips": [{"name": c.name, "start_s": c.start_s, "duration_s": c.duration_s,
-                                "tier": c.tier, "decision": "keep"} for c in b.clips]}
+                                "tier": _tier_shown(b, c), "decision": "keep"} for c in b.clips]}
                     for b in plan.batches],
         "duplicates": [{"a": d.a, "b": d.b, "score": match_score(d.score), "resolution": None}
                        for d in plan.duplicates],
